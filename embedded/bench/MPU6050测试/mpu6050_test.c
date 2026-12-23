@@ -122,7 +122,7 @@ static void uart1_puts(const char *s)
 
 static void uart1_put_hex8(uint8_t v)
 {
-    const char hex[16] = "0demo00009ABCDEF";
+    const char hex[16] = "0123456789ABCDEF";
     uart1_puts("0x");
     uart1_putc(hex[(v >> 4U) & 0x0FU]);
     uart1_putc(hex[v & 0x0FU]);
