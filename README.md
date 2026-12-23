@@ -1,0 +1,26 @@
+# 智能救援车 · Rescue Robot
+
+当前机械版本为 **R02N ShopB**，配 33.5 mm 电机支架、两轮差速、后万向轮、椭圆翻框和复用的 K230 云台。
+
+![ShopB 发车状态](mechanical/ShopB/StartB.png)
+
+| 模块 | 入口 | 内容 |
+|---|---|---|
+| 机械 | [ShopB](mechanical/ShopB/) | SolidWorks 总装、STEP、15 件 STL、紧固件清单和复核记录 |
+| 电控 | [STM32](embedded/stm32/) | F407、D24A、编码器、舵机及任务控制 |
+| 相机 | [K230](embedded/k230/) | 现场视觉程序与串口联调 |
+| 台架 | [单项测试](embedded/bench/) | 多种硬件独立测试工程 |
+| 视觉 | [训练与部署](vision/) | 图像、标注、训练脚本、权重及 KModel |
+| 仿真 | [闭环验证](simulation/) | 实验控制器、ONNX、MuJoCo 和 28 组历史记录 |
+| 回归 | [主机测试](tests/) | C 测试桩、Python 回放与样本 |
+| 历史 | [接线资料](docs/legacy/) | 旧车布局与接线记录 |
+
+## 使用边界
+
+机械和软件处于不同验证阶段。ShopB 发车尺寸 278.50 × 206.47 × 192.49 mm，两个静态姿态已通过几何复核。原车电控含四轮逻辑，不能据此认定新版两轮车已完成部署。闭环实验的参数只在主机测试桩中生效。仓库中的 Wi-Fi 密码是测试示例，部署前要更换。
+
+## 主机回归
+
+在仓库根目录运行 `python -m unittest discover -s tests`。需要 Python、Pillow 和 GCC。此命令不烧录、不发车。先阅读 [模块说明](simulation/README.md) 再运行闭环实验。
+
+本仓库为工程快照。保留当前开发所需的源文件与验证资料，省略历史机械迭代、重复压缩包、编译器及本机依赖目录。

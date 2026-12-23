@@ -1,0 +1,320 @@
+/* Approach, seat verification, probing and pair separation. */
+#include "mission_internal.h"
+
+void step_vision_track(void)
+{
+    const vision_state_t *v = k230_get_state();
+    int32_t rpm = VISION_APPROACH_RPM;
+
+    if (!k230_is_fresh() || v->found <= 0 || v->cls != 1) {
+        chassis_stop();
+        servo_set_claw_target(CLAW_OPEN_US);
+        if (hal_millis() - g_app.vision_last_seen_ms > 1500U)
+            servo_set_gimbal_target(GIMBAL_HOME_US);
+        return;
+    }
+    g_app.vision_last_seen_ms = hal_millis();
+    if (v->area >= VISION_CLOSE_AREA_PX) {
+        rpm = VISION_ESCORT_RPM;
+        servo_set_claw_target(CLAW_ESCORT_US);
+    } else {
+        if (magnitude(v->dx) > 120) rpm = 15;
+        servo_set_claw_target(CLAW_OPEN_US);
+    }
+    if (g_app.gimbal_track_en) gimbal_track_dy_on_new_frame(v->dy, v->ok_cnt);
+    chassis_set_vw(rpm, vision_dx_to_turn_rpm(v->dx));
+}
+
+static void begin_pair(void)
+{
+    if (trip.pair_attempts >= PAIR_LIMIT || trip.cluster_breaks >= MAX_CLUSTER_BREAKS ||
+        !imu_get_state()->online) {
+        relocate("pair limit or no IMU");
+        return;
+    }
+    enter_step(MS_SEPARATE);
+    trip.pair_attempts++;
+    trip.cluster_breaks++;
+    stage.capture.separated = trip.low_scan = 1;
+    stage.capture.pair_phase = PAIR_BACK;
+    trip.last_motion_ms = hal_millis();
+    chassis_zero_odom();
+    servo_set_gimbal_target(GIMBAL_LOOK_NEAR_US);
+    servo_set_claw_target(CLAW_OPEN_US);
+    dbg_puts("[PAIR] back\r\n");
+}
+
+/* Never mix seat evidence with pair evidence. */
+static int confirm_multi(const mission_vision_t *v, int new_frame)
+{
+    if (!(v->flags & MV_MULTI)) {
+        if (new_frame) step_ctx.multi_frames = 0U;
+        return 0;
+    }
+    chassis_stop();
+    step_ctx.evidence = step_ctx.misses = 0U;
+    stage.capture.lost = 0;
+    if (new_frame && ++step_ctx.multi_frames >= CONFIRM_FRAMES) begin_pair();
+    return 1;
+}
+
+/* Before GUIDE, TARGET|MULTI identifies one measured face. Limit travel even across interruptions. */
+void approach(const mission_vision_t *v, int new_frame, uint32_t age)
+{
+    approach_action_t *action = &stage.capture.approach;
+    approach_result_t result = approach_step(action, v, new_frame, age, g_app.team != TEAM_UNSET);
+    if (action->near) trip.low_scan = 1;
+    if (action->search_side) trip.search_dir = action->search_side;
+    switch (result) {
+    case APPROACH_SEATED:
+        enter_step(MS_VERIFY_SEAT);
+        servo_set_claw_target(mission_claw_us(CLAW_ESCORT_US));
+        break;
+    case APPROACH_PAIR_AT_MOUTH:
+        dbg_puts("[PAIR] entry -> check\r\n");
+        begin_mouth_check();
+        break;
+    case APPROACH_PAIR_IN_GUIDE:
+        begin_pair();
+        break;
+    case APPROACH_TIMEOUT:
+        if (action->near || at_claw()) retry_capture("guide timeout");
+        else relocate("approach limit");
+        break;
+    case APPROACH_LOCK_EXPIRED: {
+        uint32_t pitch = servo_get_gimbal_us();
+        if (!trip.dipped && !action->near && pitch >= 2050U && pitch < MOUTH_MIN_PITCH_US) {
+            trip.dipped = 1;
+            start_low_search();
+            dbg_puts("[PAIR] inspect low\r\n");
+        } else if (!at_claw() && pitch >= 1980U && ++trip.claw_jams >= 2U) {
+            relocate("approach jammed");
+        } else retry_capture("lock expired");
+        break;
+    }
+    case APPROACH_TRAVEL_LIMIT:
+        retry_capture("outside guide");
+        break;
+    case APPROACH_PAIR_LIMIT:
+        hold_capture("pair entry not confirmed");
+        break;
+    case APPROACH_PAIR_LOST:
+        hold_capture("pair view lost");
+        break;
+    case APPROACH_RUNNING:
+        break;
+    }
+}
+
+/* Switch to a settled, independent close view before verifying the seat. */
+void begin_mouth_check(void)
+{
+    enter_step(MS_CHECK_MOUTH);
+    stage.capture.approach.front_push = 0;
+    stage.capture.check_phase = 0;
+    servo_set_claw_target(CLAW_OPEN_US);
+    servo_set_gimbal_target(GIMBAL_LOOK_NEAR_US);
+}
+
+void separate_blocks(const mission_vision_t *v, int new_frame, uint32_t age)
+{
+    int mm = chassis_get_odom_mm();
+    if (age >= SEPARATE_MS || !imu_get_state()->online ||
+        mm < -PAIR_BACK_MM - 30 || mm > PAIR_PUSH_MM + 30) {
+        recheck_jam("separation limit");
+        return;
+    }
+    if (stage.capture.pair_phase == PAIR_PUSH && mm >= PAIR_PUSH_MM) {
+        begin_mouth_check();
+        return;
+    }
+    /* The IMU turn needs 8 consecutive 20 ms ticks to settle. Its link
+     * watchdog is mission_is_fresh(); the shorter limit gates translation. */
+    if (servo_get_gimbal_us() != GIMBAL_LOOK_NEAR_US ||
+        (stage.capture.pair_phase != PAIR_TURN && hal_millis() - v->rx_tick_ms >= PUSH_FRAME_MS)) {
+        chassis_stop();
+        return;
+    }
+    if (stage.capture.pair_phase == PAIR_BACK) {
+        if (servo_get_claw_us() != CLAW_OPEN_US) { chassis_stop(); return; }
+        if (seated(v)) {
+            chassis_stop();
+            if (confirmed(1, new_frame)) begin_mouth_check();
+            return;
+        }
+        step_ctx.evidence = 0;
+        if (mm > -PAIR_BACK_MM) {
+            chassis_set_vw(-PAIR_BACK_RPM, 0);
+            return;
+        }
+        chassis_stop();
+        g_app.hold_yaw_tdeg = imu_get_yaw_tdeg() +
+            (trip.pair_attempts == 1 ? PAIR_OFFSET_TDEG : -PAIR_OFFSET_TDEG);
+        stage.capture.pair_phase = PAIR_TURN;
+        dbg_puts("[PAIR] turn\r\n");
+    } else if (stage.capture.pair_phase == PAIR_TURN) {
+        if (!chassis_turn_to_yaw(g_app.hold_yaw_tdeg)) return;
+        chassis_zero_odom();
+        servo_set_claw_target(mission_claw_us(CLUSTER_CLAW_US));
+        stage.capture.pair_phase = PAIR_PUSH;
+        dbg_puts("[PAIR] push ready\r\n");
+    } else if (servo_get_claw_us() != mission_claw_us(CLUSTER_CLAW_US)) {
+        chassis_stop();
+    } else if (seated(v)) {
+        chassis_stop();
+        if (confirmed(1, new_frame)) begin_mouth_check();
+    } else {
+        step_ctx.evidence = 0;
+        if (v->flags & MV_MULTI) chassis_drive_heading(PAIR_PUSH_RPM, g_app.hold_yaw_tdeg);
+        else chassis_stop();
+    }
+}
+
+void check_seat(const mission_vision_t *v, int new_frame, uint32_t age)
+{
+    chassis_stop();
+    if (age > 3500U) {
+        relocate("not single in claw");
+        return;
+    }
+    if (age < 800U || servo_get_claw_us() != mission_claw_us(CLAW_ESCORT_US) || !new_frame) return;
+    if (hal_millis() - v->rx_tick_ms >= PUSH_FRAME_MS) {
+        step_ctx.evidence = step_ctx.multi_frames = stage.capture.lost = 0;
+        return;
+    }
+    if (confirm_multi(v, new_frame)) return;
+    if (v->flags & MV_WAIT) {
+        /* Occlusion is not an empty guide. Allow the existing deadline. */
+        step_ctx.evidence = stage.capture.lost = 0;
+        return;
+    }
+    if (!(v->flags & MV_TARGET)) {
+        if (++stage.capture.lost >= DROP_FRAMES) {
+            relocate("not single in claw");
+            return;
+        }
+    } else stage.capture.lost = 0;
+    if (!seated(v)) {
+        step_ctx.evidence = 0U;
+        return;
+    }
+    if (confirmed(1, new_frame)) {
+        stage.capture.ref_dx = v->dx;
+        stage.capture.ref_dy = v->dy;
+        stage.capture.ref_pixels = v->pixels;
+        stage.capture.probe_weak = 0;
+        chassis_zero_odom();
+        enter_step(MS_PROBE);
+        dbg_puts("[PROBE] ref dx="); dbg_put_i32(stage.capture.ref_dx);
+        dbg_puts(" dy="); dbg_put_i32(stage.capture.ref_dy);
+        dbg_puts(" px="); dbg_put_i32(stage.capture.ref_pixels);
+        dbg_puts("\r\n");
+    }
+}
+
+/* Use the stationary reference to reject a different or drifting block. */
+static int probe_geometry(const mission_vision_t *v)
+{
+    return v->track == 1 && (v->flags & MV_TARGET) &&
+           !(v->flags & (MV_WAIT | MV_MULTI | MV_OPPONENT)) &&
+           servo_get_gimbal_us() >= MOUTH_MIN_PITCH_US &&
+           servo_get_claw_us() == mission_claw_us(CLAW_ESCORT_US) &&
+           guide_alignment(v, g_app.team != TEAM_UNSET) && v->dy > 0 &&
+           v->pixels >= VISION_CLOSE_AREA_PX &&
+           magnitude(v->dx - stage.capture.ref_dx) <= 55 &&
+           /* A cube starting high in the open mouth can slide onto the push plate
+              during the 24 mm probe; still reject upward loss or >70 px jumps
+              once already seated low. */
+           (v->dy >= stage.capture.ref_dy ? (v->dy <= 155 || v->dy - stage.capture.ref_dy <= 70)
+                                 : (stage.capture.ref_dy - v->dy <= 70)) &&
+           magnitude(v->pixels - stage.capture.ref_pixels) * 100 <= stage.capture.ref_pixels * 35;
+}
+
+void probe(const mission_vision_t *v, int new_frame, uint32_t age)
+{
+    const chassis_telemetry_t *ch = chassis_get_telemetry();
+    int moving = chassis_get_odom_mm() < PROBE_MM;
+    int strict = seated(v);
+    int i;
+    if (age > 2500U) {
+        recheck_jam("probe timeout");
+        return;
+    }
+    if (confirm_multi(v, new_frame)) return;
+
+    /* Only bridge one fresh weak frame during uninterrupted motion. */
+    if (new_frame) {
+        if (strict) stage.capture.probe_weak = 0;
+        else if (stage.capture.probe_weak < 2) stage.capture.probe_weak++;
+    }
+    if (!moving) {
+        chassis_stop();
+        if (!new_frame) return;
+        for (i = 0; i < 4; i++) {
+            if (magnitude(ch->meas_drpm[i]) > 30) {
+                step_ctx.evidence = 0;
+                return;
+            }
+        }
+    }
+    if (!probe_geometry(v) || hal_millis() - v->rx_tick_ms >= PUSH_FRAME_MS ||
+        (!strict && !(moving && ch->running && stage.capture.probe_weak == 1))) {
+        chassis_stop();
+        step_ctx.evidence = 0;
+        if (v->flags & MV_TARGET) step_ctx.misses = 0;
+        else if (new_frame && ++step_ctx.misses >= DROP_FRAMES && !at_claw())
+            retry_capture("probe lost");
+        return;
+    }
+    step_ctx.misses = 0;
+    if (moving) {
+        step_ctx.evidence = 0;
+        chassis_set_vw(CREEP_RPM, 0);
+    } else if (confirmed(1, new_frame)) delivery_begin();
+}
+
+/* Acquire new evidence only after the close view settles. */
+int check_position(uint32_t now)
+{
+    chassis_stop();
+    if (now - g_app.step_start_ms >= CHECK_TIMEOUT_MS) {
+        start_low_search();
+        return 0;
+    }
+    if (servo_get_gimbal_us() != GIMBAL_LOOK_NEAR_US || servo_get_claw_us() != CLAW_OPEN_US) {
+        stage.capture.check_phase = 0;
+        step_ctx.multi_frames = 0U;
+        step_ctx.evidence = step_ctx.misses = 0U;
+        return 0;
+    }
+    if (stage.capture.check_phase == 2) return 1;
+    if (!stage.capture.check_phase) {
+        stage.capture.check_phase = 1;
+        stage.capture.approach.view.gaze_ms = now;
+    }
+    if (now - stage.capture.approach.view.gaze_ms < GUIDE_SETTLE_MS) return 0;
+    stage.capture.check_phase = 2;
+    renew_session();
+    return 0;
+}
+
+void check_mouth(const mission_vision_t *v, int new_frame, uint32_t now)
+{
+    if (!new_frame) return;
+    if (now - v->rx_tick_ms >= PUSH_FRAME_MS || (v->flags & MV_OPPONENT)) {
+        step_ctx.multi_frames = 0U;
+        step_ctx.evidence = step_ctx.misses = 0U;
+        return;
+    }
+    if (confirm_multi(v, new_frame)) return;
+    if (confirmed(seated(v), 1)) {
+        stage.capture.approach.close_seen = 1;
+        trip.last_motion_ms = now;
+        enter_step(MS_VERIFY_SEAT);
+        servo_set_claw_target(mission_claw_us(CLAW_ESCORT_US));
+    } else if (v->flags || v->track) {
+        step_ctx.misses = 0U;
+    } else if (++step_ctx.misses >= CONFIRM_FRAMES) {
+        start_low_search();
+    }
+}

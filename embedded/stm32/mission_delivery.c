@@ -1,0 +1,400 @@
+/* Direct and team bay delivery, release and confirmation. */
+#include "mission_internal.h"
+
+void finish_mission(void)
+{
+    enter_step(MS_DONE);
+    servo_set_claw_target(CLAW_OPEN_US);
+    servo_set_gimbal_target(GIMBAL_HOME_US);
+    k230_begin_mission(0);
+    k230_send_cmd("STOP", trip.session);
+}
+
+int relock_guide(const mission_vision_t *v, uint32_t now, uint32_t paused)
+{
+    int finding_seat = g_app.mstep == MS_VERIFY_SEAT || g_app.mstep == MS_PROBE;
+    if (paused > RELOCK_MS) {
+        trip.link_paused = 0;
+        if (g_app.mstep == MS_VERIFY_SEAT) relocate("not single in claw");
+        else retry_capture("guide relock timeout");
+        return 0;
+    }
+    if (trip.link_paused == 2 && v->seq != trip.seq &&
+        (seated(v) || (finding_seat && (v->flags & MV_MULTI)))) return 1;
+    if (trip.link_paused == 1 || now - mission_view()->gaze_ms >= 400U) {
+        k230_send_cmd("GUIDE", trip.session);
+        trip.seq = v->seq;
+        mission_view()->gaze_ms = now;
+        trip.link_paused = 2;
+    }
+    return 0;
+}
+
+void set_gaze(uint32_t pitch)
+{
+    chassis_stop();
+    mission_view()->gaze_us = pitch;
+    mission_view()->gaze_settling = 1;
+    step_ctx.evidence = step_ctx.misses = 0U;
+    if (pitch != GIMBAL_LOOK_NEAR_US) k230_send_cmd("LOOK", trip.session);
+    servo_set_gimbal_target(pitch);
+}
+
+/* Allow a bounded SEATED flicker only while already escorting a DIRECT block. */
+void delivery_begin(void)
+{
+    enter_step(g_app.team == TEAM_UNSET ? MS_ALIGN_DELIVERY : MS_FIND_ZONE);
+    stage.delivery.delivery_start_ms = hal_millis();
+    if (g_app.team != TEAM_UNSET) set_gaze(GIMBAL_LOOK_FAR_US);
+}
+
+static int stable_escort_target(const mission_vision_t *v)
+{
+    int32_t mm = chassis_get_odom_mm();
+    uint32_t now = hal_millis();
+    return stage.delivery.escort_samples >= CONFIRM_FRAMES &&
+           v->flags == MV_TARGET && v->track == 1 &&
+           servo_get_gimbal_us() >= MOUTH_MIN_PITCH_US &&
+           servo_get_claw_us() == CLAW_ESCORT_US &&
+           now - v->rx_tick_ms < PUSH_FRAME_MS && now - stage.delivery.seat_ms <= 1200U &&
+           mm < MISSION_PUSH_DIST_MM && mm >= stage.delivery.seat_mm && mm - stage.delivery.seat_mm <= 180 &&
+           magnitude(v->dx) <= 32 && magnitude(v->dx - stage.delivery.ref_dx) <= 20 &&
+           v->dy > 0 && magnitude(v->dy - stage.delivery.ref_dy) <= 20 &&
+           v->pixels >= VISION_CLOSE_AREA_PX &&
+           magnitude(v->pixels - stage.delivery.ref_pixels) * 5 <= stage.delivery.ref_pixels;
+}
+
+int delivery_ready(const mission_vision_t *v, int new_frame)
+{
+    int direct = g_app.team == TEAM_UNSET && g_app.mstep == MS_ESCORT_PUSH;
+    uint32_t drop_limit = g_app.mstep == MS_FIND_ZONE ? 12U : (uint32_t)DROP_FRAMES;
+    if (!seated(v)) {
+        if (direct && stable_escort_target(v)) return 1;
+        stage.delivery.escort_samples = 0;
+        chassis_stop();
+        step_ctx.evidence = 0U;
+        if (new_frame && ++step_ctx.misses >= drop_limit) retry_capture("block left guide");
+        return 0;
+    }
+    if (direct && new_frame) {
+        if (stage.delivery.escort_samples < CONFIRM_FRAMES) stage.delivery.escort_samples++;
+        stage.delivery.ref_dx = v->dx;
+        stage.delivery.ref_dy = v->dy;
+        stage.delivery.ref_pixels = v->pixels;
+        stage.delivery.seat_ms = v->rx_tick_ms;
+        stage.delivery.seat_mm = chassis_get_odom_mm();
+    }
+    step_ctx.misses = 0U;
+    return 1;
+}
+
+static void align_delivery(void)
+{
+    int32_t error = imu_heading_error_tdeg(stage.delivery.delivery_yaw_tdeg);
+    int32_t speed;
+    if (magnitude(error) <= 25) {
+        chassis_stop();
+        if (++step_ctx.evidence >= 4U) {
+            chassis_zero_odom();
+            enter_step(MS_ESCORT_PUSH);
+        }
+    } else {
+        step_ctx.evidence = 0U;
+        speed = clamp_i32(magnitude(error) * TURN_KP_Q100 / 100, 18, 24);
+        chassis_set_vw(12, error < 0 ? -speed : speed);
+    }
+}
+
+static void begin_release(const mission_vision_t *v)
+{
+    stage.delivery.ref_pixels = v->pixels;
+    stage.delivery.ref_dy = v->dy;
+    enter_step(MS_RELEASE_BACKOFF);
+    servo_set_claw_target(CLAW_OPEN_US);
+    chassis_zero_odom();
+}
+
+/* Switch views at rest before requesting a measurement. */
+static void begin_bay_view(uint32_t pitch)
+{
+    chassis_stop();
+    mission_view()->gaze_us = pitch;
+    mission_view()->gaze_settling = 1;
+    step_ctx.evidence = step_ctx.misses = 0U;
+    servo_set_gimbal_target(pitch);
+}
+
+static int bay_view_ready(const mission_vision_t *v, mission_vision_view_t expected,
+                          const char *command, uint32_t now)
+{
+    mission_delivery_t *bay = &stage.delivery;
+    if (servo_get_gimbal_us() != bay->view.gaze_us) {
+        chassis_stop();
+        bay->view.gaze_settling = 1;
+        return 0;
+    }
+    if (bay->view.gaze_settling) {
+        chassis_stop();
+        if (bay->view.gaze_settling == 1) {
+            bay->bay_view_ms = now;
+            bay->view.gaze_settling = 2;
+        }
+        if (now - bay->bay_view_ms < GUIDE_SETTLE_MS) return 0;
+        k230_send_cmd(command, trip.session);
+        bay->bay_view_ms = now;
+        bay->bay_view_cnt = v->ok_cnt;
+        bay->view.gaze_settling = 0;
+        return 0;
+    }
+    if (v->view == expected && v->ok_cnt > bay->bay_view_cnt &&
+        now - v->rx_tick_ms < PUSH_FRAME_MS) return 1;
+    chassis_stop();
+    step_ctx.evidence = 0;
+    if (now - bay->bay_view_ms >= 400U) {
+        k230_send_cmd(command, trip.session);
+        bay->bay_view_ms = now;
+        bay->bay_view_cnt = v->ok_cnt;
+    }
+    return 0;
+}
+
+static int bay_motion_ok(const mission_vision_t *v)
+{
+    /* During the bounded crossing/backoff the bay edge can leave the frame.
+     * ZONE view still reports obstacle and opponent warnings. */
+    if (v->view != MV_VIEW_ZONE) {
+        hold_capture("bay camera view lost");
+        return 0;
+    }
+    if (!imu_get_state()->online ||
+        magnitude(imu_heading_error_tdeg(stage.delivery.delivery_yaw_tdeg)) > BAY_MAX_YAW_ERROR_TDEG) {
+        hold_capture("bay heading lost");
+        return 0;
+    }
+    if (hal_millis() - v->rx_tick_ms >= PUSH_FRAME_MS) {
+        chassis_stop();
+        return 0;
+    }
+    return 1;
+}
+
+static void visual_delivery(const mission_vision_t *v, int new_frame)
+{
+    uint32_t now = hal_millis();
+    int near_view = stage.delivery.view.gaze_us == GIMBAL_LOOK_NEAR_US;
+
+    if (g_app.mstep == MS_FIND_ZONE) {
+        if (settle_view(&stage.delivery.view, near_view, now, trip.session) || !new_frame) return;
+        if (near_view) {
+            if (!(v->flags & MV_SEATED) && now - mission_view()->gaze_ms >= 400U) {
+                k230_send_cmd("GUIDE", trip.session);
+                mission_view()->gaze_ms = now;
+            }
+            if (!delivery_ready(v, new_frame) || !confirmed(1, new_frame)) return;
+            if (!imu_get_state()->online) {
+                hold_capture("bay alignment needs IMU");
+                return;
+            }
+            enter_step(MS_ESCORT_PUSH);
+            stage.delivery.bay_phase = BAY_APPROACH;
+            chassis_zero_odom();
+            begin_bay_view(LOOK_MID_US);
+        } else if (!(v->flags & MV_ZONE)) {
+            step_ctx.evidence = 0U;
+            if (stage.delivery.bay_search_dir && ++step_ctx.misses < DROP_FRAMES) chassis_stop();
+            else chassis_set_vw(0, (stage.delivery.bay_search_dir ? stage.delivery.bay_search_dir : 1) * CREEP_RPM);
+        } else if (magnitude(v->zone_dx) > BAY_CENTER_PX) {
+            step_ctx.misses = 0U;
+            step_ctx.evidence = 0U;
+            stage.delivery.bay_search_dir = v->zone_dx > 0 ? -1 : 1;
+            chassis_set_vw(0, pivot(v->zone_dx));
+        } else {
+            step_ctx.misses = 0U;
+            if (!stage.delivery.bay_search_dir) stage.delivery.bay_search_dir = 1;
+            chassis_stop();
+            if (confirmed(1, new_frame)) set_gaze(GIMBAL_LOOK_NEAR_US);
+        }
+        return;
+    }
+
+    if (stage.delivery.bay_phase == BAY_CROSS) {
+        const push_action_t push = {ZONE_FIRST_RPM, stage.delivery.delivery_yaw_tdeg,
+                                    ZONE_FIRST_PUSH_MM, -5};
+        push_result_t result;
+        if (!bay_motion_ok(v)) return;
+        result = push_step(&push, 1);
+        if (result == PUSH_REVERSED) hold_capture("bay travel reversed");
+        else if (result == PUSH_REACHED) {
+            stage.delivery.bay_phase = BAY_BACK;
+            begin_release(v);
+        }
+        return;
+    }
+
+    if (!bay_view_ready(v, MV_VIEW_ZONE, "ZONE", now)) return;
+    if (!new_frame) return;
+    if ((v->flags & (MV_ZONE | MV_ZONE_CLEAR)) != (MV_ZONE | MV_ZONE_CLEAR) ||
+        magnitude(v->zone_dx) > BAY_RECOVER_LIMIT_PX) {
+        chassis_stop();
+        step_ctx.evidence = 0U;
+        if (++step_ctx.misses >= DROP_FRAMES) hold_capture("bay not visible, clear and aligned");
+        return;
+    }
+    step_ctx.misses = 0U;
+    if (magnitude(v->zone_dx) > BAY_STEER_LIMIT_PX) {
+        step_ctx.evidence = 0U;
+        chassis_set_vw(0, pivot(v->zone_dx));
+        return;
+    }
+    if (ZONE_FIRST_APPROACH_MM <= 0 || ZONE_FIRST_PUSH_MM <= 0 ||
+        ZONE_FIRST_BACKOFF_MM <= 0 || ZONE_FIRST_RPM <= 0) {
+        if (magnitude(v->zone_dx) > BAY_CENTER_PX) {
+            step_ctx.evidence = 0U;
+            chassis_set_vw(0, pivot(v->zone_dx));
+            return;
+        }
+        chassis_stop();
+        if (confirmed(1, new_frame))
+            hold_capture("bay aligned; calibrate travel and speed");
+        return;
+    }
+    if (v->flags & MV_ZONE_NEAR) {
+        chassis_stop();
+        if (confirmed(magnitude(v->zone_dx) <= BAY_CENTER_PX, new_frame)) {
+            stage.delivery.delivery_yaw_tdeg = imu_get_yaw_tdeg();
+            chassis_zero_odom();
+            stage.delivery.bay_phase = BAY_CROSS;
+        }
+        return;
+    }
+    step_ctx.evidence = 0U;
+    if (chassis_get_odom_mm() >= ZONE_FIRST_APPROACH_MM || chassis_get_odom_mm() < -5)
+        hold_capture("bay front not found within approach limit");
+    else chassis_set_vw(ZONE_FIRST_RPM, clamp_i32(vision_dx_to_turn_rpm(v->zone_dx), -10, 10));
+}
+
+void deliver(const mission_vision_t *v, int new_frame)
+{
+    if (hal_millis() - stage.delivery.delivery_start_ms >= DELIVERY_LIMIT_MS) {
+        if (g_app.team != TEAM_UNSET) hold_capture("bay delivery timeout");
+        else if (g_app.mstep == MS_ESCORT_PUSH && chassis_get_odom_mm() > 0)
+            hold_capture("DIRECT escort timeout after forward travel");
+        else relocate("delivery timeout");
+    } else if (g_app.team != TEAM_UNSET) {
+        visual_delivery(v, new_frame);
+    } else if (hal_millis() - v->rx_tick_ms >= PUSH_FRAME_MS) {
+        chassis_stop();
+    } else if (delivery_ready(v, new_frame)) {
+        if (g_app.mstep == MS_ALIGN_DELIVERY) align_delivery();
+        else {
+            const push_action_t push = {VISION_ESCORT_RPM, stage.delivery.delivery_yaw_tdeg,
+                                        MISSION_PUSH_DIST_MM, INT32_MIN};
+            if (push_step(&push, seated(v)) == PUSH_REACHED) begin_release(v);
+        }
+    }
+}
+
+static void delivered(void)
+{
+    trip.nudged = 0;
+    trip.low_scan = 1;
+    trip.delivered_cnt++;
+    trip.search_dir = 1;
+    trip.retries = 0U;
+    /* The turn controller uses continuous (multi-revolution) IMU angles. */
+    stage.delivery.return_yaw_tdeg = imu_get_yaw_tdeg() + 1800;
+    enter_step(MS_TURN_AWAY);
+    stage.delivery.phase_ms = hal_millis();
+    k230_send_cmd("LOOK", trip.session);
+    servo_set_claw_target(CLAW_OPEN_US);
+    servo_set_gimbal_target(GIMBAL_LOOK_NEAR_US);
+    hal_buzzer_beep_ms(200U);
+    dbg_puts("[DELIVERED] Green count=");
+    dbg_put_i32((int32_t)trip.delivered_cnt);
+    dbg_puts("\r\n");
+}
+
+void turn_away(void)
+{
+    uint32_t age = hal_millis() - stage.delivery.phase_ms;
+    if (age >= 7000U) {
+        relocate("turn timeout");
+        return;
+    }
+    if (imu_get_state()->online) {
+        if (!chassis_turn_to_yaw(stage.delivery.return_yaw_tdeg)) return;
+    }
+    begin_mouth_check();
+}
+
+static void verify_first_bay(const mission_vision_t *v, int new_frame, uint32_t age)
+{
+    uint32_t now = hal_millis();
+    if (age >= 7000U) {
+        hold_capture("bay release unconfirmed");
+        return;
+    }
+    if (stage.delivery.bay_phase == BAY_BACK) {
+        if (v->flags & (MV_MULTI | MV_OPPONENT)) {
+            hold_capture("bay release obstructed");
+            return;
+        }
+        if (!bay_motion_ok(v)) return;
+        if (age < 600U || servo_get_claw_us() != CLAW_OPEN_US) {
+            chassis_stop();
+        } else if (chassis_get_odom_mm() > 5) {
+            hold_capture("bay backoff reversed");
+        } else if (chassis_get_odom_mm() <= -ZONE_FIRST_BACKOFF_MM) {
+            enter_step(MS_VERIFY_DELIVERY);
+            stage.delivery.bay_phase = BAY_EMPTY;
+            begin_bay_view(GIMBAL_LOOK_NEAR_US);
+        } else {
+            chassis_drive_heading(-ZONE_FIRST_RPM, stage.delivery.delivery_yaw_tdeg);
+        }
+        return;
+    }
+    chassis_stop();
+    if (stage.delivery.bay_phase == BAY_EMPTY) {
+        if (bay_view_ready(v, MV_VIEW_EMPTY, "EMPTY", now) &&
+            confirmed((v->flags & MV_MOUTH_EMPTY) != 0, new_frame)) {
+            stage.delivery.bay_phase = BAY_DROP;
+            begin_bay_view(LOOK_MID_US);
+        }
+    } else if (stage.delivery.bay_phase == BAY_DROP && bay_view_ready(v, MV_VIEW_DROP, "DROP", now) &&
+               confirmed((v->flags & MV_DROP_OK) != 0, new_frame)) {
+        trip.delivered_cnt++;
+        finish_mission();
+        hal_buzzer_beep_ms(200U);
+        dbg_puts("[DELIVERED] First green confirmed\r\n");
+    }
+}
+
+void release_and_check(const mission_vision_t *v, int new_frame, uint32_t age)
+{
+    if (g_app.team != TEAM_UNSET) {
+        verify_first_bay(v, new_frame, age);
+        return;
+    }
+    if (v->flags & MV_MULTI) {
+        chassis_stop();
+        step_ctx.evidence = 0U;
+        if (age >= 4000U) hold_capture("multiple at release");
+    } else if (age >= 4000U) {
+        relocate("release timeout");
+    } else if (!(v->flags & MV_TARGET)) {
+        /* Missing observations cannot prove that the block stayed behind. */
+        chassis_stop();
+        step_ctx.evidence = 0U;
+    } else if (g_app.mstep == MS_RELEASE_BACKOFF) {
+        if (age < 600U || servo_get_claw_us() != CLAW_OPEN_US) chassis_stop();
+        else if (chassis_get_odom_mm() <= -DIRECT_BACKOFF_MM) enter_step(MS_VERIFY_DELIVERY);
+        else chassis_set_vw(-CREEP_RPM, 0);
+    } else {
+        /* Stop first. Reject a cube that follows the guides backwards. */
+        chassis_stop();
+        if (confirmed(age >= 300U && v->pixels * 10 <= stage.delivery.ref_pixels * 9 &&
+                      v->dy <= stage.delivery.ref_dy - 5 && !(v->flags & MV_SEATED), new_frame)) {
+            delivered();
+        }
+    }
+}
