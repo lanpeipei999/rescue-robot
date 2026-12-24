@@ -66,6 +66,26 @@ class Field:
 
 
 class DistantGreenTest(unittest.TestCase):
+    def test_shopb_compact_face_rejects_neighbour_and_clipping(self):
+        face = Blob(246,294,148,99,13207)
+        self.assertTrue(m.in_guide(face,[face,Blob(259,215,122,2,124)]))
+        self.assertFalse(m.in_guide(face,[face,Blob(151,300,85,95)]))
+        self.assertFalse(m.shopb_face(Blob(246,381,148,99,13207)))
+        self.assertFalse(m.shopb_face(Blob(110,294,148,99,13207)))
+
+    def test_shopb_distant_floor_is_look_only(self):
+        field = Field("RED", None)
+        field.bays = [Blob(150,391,138,8), Blob(300,391,138,8)]
+        lock = m.GreenLock()
+        self.assertIsNone(m.observe_zone(field,"RED",None,lock))
+        lock.set_gaze(True)
+        self.assertEqual(m.observe_zone(field,"RED",None,lock),(-101,False))
+        field.divider=False
+        self.assertIsNone(m.observe_zone(field,"RED",None,lock))
+        field.divider=True
+        lock.delivery_view="ZONE"
+        self.assertIsNone(m.observe_zone(field,"RED",None,lock))
+
     def test_top_pair_split_and_choose_nearer_center(self):
         frame = ReplayFrame(Path(__file__).parent / "fixtures/top_pair_2300.jpg")
         tracker = m.GreenLock()
@@ -812,7 +832,7 @@ class TripTest(unittest.TestCase):
 
     @property
     def push_claw(self):
-        return CLAW_ESCORT_US if self.trip_team == "DIRECT" else CLAW_OPEN_US
+        return CLAW_ESCORT_US
 
     @property
     def cluster_claw(self):
@@ -866,7 +886,7 @@ class TripTest(unittest.TestCase):
     def empty_start(self):
         self.assertEqual((self.step, self.team, self.pitch, self.claw),
                          ("SEARCH", "DIRECT", CENTER_US, CLAW_OPEN_US))
-        for _ in range(50):
+        for _ in range(85):
             self.stop_check()
             if (self.actual_pitch, self.actual_claw) == (CENTER_US, CLAW_OPEN_US):
                 return
@@ -897,6 +917,13 @@ class TripTest(unittest.TestCase):
         self.send(cmd=cmd, yaw=730)
         if team == "DIRECT":
             self.empty_start()
+        else:
+            for _ in range(85):
+                if (self.actual_pitch, self.actual_claw) == (CENTER_US, CLAW_OPEN_US):
+                    break
+                self.stop_check()
+                self.assertEqual(self.send(ms=20), "SEARCH")
+            self.assertEqual((self.actual_pitch, self.actual_claw), (CENTER_US, CLAW_OPEN_US))
         self.stop_check()
         self.assertEqual((self.mode, self.team, self.step), ("MISSION", team, "SEARCH"))
         self.assertEqual((self.yaw, self.pitch, self.claw), (0, CENTER_US, CLAW_OPEN_US))
@@ -996,11 +1023,19 @@ class TripTest(unittest.TestCase):
                 return
         self.fail("Middle bay view did not authorize bounded approach")
 
+    def wait_guard_up(self):
+        self.assertEqual(self.claw, CLAW_OPEN_US)
+        for _ in range(6):
+            self.assertEqual(self.send(BAY_VISIBLE), "ESCORT")
+            self.stop_check()
+            self.assertGreater(self.actual_claw, CLAW_OPEN_US)
+
     def release(self, start=True):
         self.escort(start)
         for _ in range(3):
             self.assertEqual(self.send(BAY_NEAR), "ESCORT")
             self.stop_check()
+        self.wait_guard_up()
         self.assertEqual(self.send(BAY_VISIBLE), "ESCORT")
         self.assertEqual(self.v, 22)
         self.assertEqual(self.send(BAY_VISIBLE, delta=84), "ESCORT")
@@ -1289,7 +1324,7 @@ class TripTest(unittest.TestCase):
         self.assertEqual(self.send(ms=20), "DONE")
         self.assertEqual((self.elapsed, self.claw, self.pitch, self.team),
                          (180000, CLAW_OPEN_US, CENTER_US, "STOP"))
-        self.send(EMPTY, ms=900)
+        self.send(EMPTY, ms=1600)
         self.assertEqual((self.actual_claw, self.actual_pitch), (CLAW_OPEN_US, CENTER_US))
         self.stop_check()
 
@@ -1368,7 +1403,7 @@ class TripTest(unittest.TestCase):
         self.escort(start=False)
         self.assertEqual(self.send((1, 0, 85, 6600, 47, 0)), "HOLD")
         self.stop_check()
-        self.assertEqual((self.pitch, self.claw, self.delivered), (MID_US, CLAW_OPEN_US, 0))
+        self.assertEqual((self.pitch, self.claw, self.delivered), (MID_US, CLAW_ESCORT_US, 0))
 
     def test_mid_view_never_dips_and_crossing_aborts_on_link_loss(self):
         self.escort()
@@ -1377,6 +1412,7 @@ class TripTest(unittest.TestCase):
             self.assertEqual((self.v, self.pitch), (22, MID_US))
         for _ in range(3):
             self.send(BAY_NEAR)
+        self.wait_guard_up()
         self.send(BAY_VISIBLE)
         self.assertGreater(self.v, 0)
         self.assertEqual(self.send(ms=320), "HOLD")
@@ -1941,10 +1977,10 @@ class TripTest(unittest.TestCase):
         self.until(small_dy, "SEAT", limit=3)
         self.until(small_dy, "PROBE")
         self.send(small_dy)
-        self.assertEqual((self.pitch, self.v), (2180, 22))
+        self.assertEqual((self.pitch, self.v), (GUIDE_US, 22))
         self.send(small_dy, delta=24)
         self.until(small_dy, "ALIGN_DELIVERY")
-        self.assertEqual(self.pitch, 2180)
+        self.assertEqual(self.pitch, GUIDE_US)
 
     def test_mouth_threshold_needs_dy_minus_20_but_not_close_area(self):
         self.start("4", "DIRECT")
@@ -2264,9 +2300,9 @@ class TripTest(unittest.TestCase):
                     self.assertEqual(self.send(SEAT), "SEAT")
                     self.assertEqual(self.send(SEAT), "PROBE")
                 else:
-                    for _ in range(7):
+                    for i in range(7):
                         self.assertEqual(self.send(SEAT), "SEAT")
-                        self.assertEqual((self.claw, self.actual_claw), (CLAW_OPEN_US, CLAW_OPEN_US))
+                        self.assertEqual((self.claw, self.actual_claw), (CLAW_ESCORT_US, CLAW_OPEN_US + 80*(i+1)))
                         self.stop_check()
                     self.until(SEAT, "PROBE", limit=3)
                 self.assertEqual(self.send(SEAT, delta=23), "PROBE")
@@ -2778,29 +2814,7 @@ class TripTest(unittest.TestCase):
                 for _ in range(5):
                     self.send(see(0))
                 self.assertEqual((self.step, self.claw), ("SEAT", self.push_claw))
-                if team != "DIRECT":
-                    # Competition footage was captured with the guide open throughout.
-                    open_photo = ReplayFrame(Path(__file__).resolve().parents[1] / "vision/samples" /
-                                             f"{team.lower()}_green_outside_fence_2300_001" / "03.bmp")
-                    def open_observation():
-                        return m.observe(open_photo, tracker, team, self.elapsed, operator.sub)
-                    # Reacquire using the actual open guide and the same block through the probe.
-                    tracker = m.GreenLock(checking=True)
-                    for _ in range(13):
-                        obs = open_observation()
-                        self.send(obs)
-                        self.assertEqual((self.claw, self.actual_claw), (CLAW_OPEN_US, CLAW_OPEN_US))
-                        if self.step == "PROBE":
-                            break
-                    self.assertEqual(self.step, "PROBE")
-                    self.send(open_observation())
-                    self.assertEqual(self.v, 22)
-                    for delta in (24, 0, 0):
-                        self.send(open_observation(), delta=delta)
-                        self.stop_check()
-                    self.assertEqual((self.step, self.delivered), (goal, 0))
-                    self.send(cmd="0")
-                    continue
+                # Both teams must now use closed-frame evidence as DIRECT does.
                 for _ in range(10):
                     obs = see(1)
                     self.assertEqual(obs[4],m.TARGET|m.SEATED)
@@ -2810,12 +2824,52 @@ class TripTest(unittest.TestCase):
                 self.assertEqual(self.step,"PROBE")
                 self.send(see(1))
                 self.assertEqual(self.v,22)
+                if team != "DIRECT":
+                    # A second left blob overlaps the wider competition ROI.
+                    weak = see(2)
+                    self.assertEqual(weak[4], m.TARGET)
+                    self.send(weak,delta=23)
+                    self.stop_check()
+                    self.assertEqual((self.step,self.delivered),("PROBE",0))
+                    self.send(cmd="0")
+                    continue
                 self.send(see(2),delta=23)
                 self.assertEqual(self.v,22)
                 for j in range(3):
                     self.send(see(2),delta=1 if j==0 else 0)
                     self.stop_check()
                 self.assertEqual((self.step,self.delivered),(goal,0))
+                self.send(cmd="0")
+
+    def test_team_archived_guide_replay(self):
+        for cmd,team in (("r4","RED"),("b4","BLUE")):
+            with self.subTest(team=team):
+                goal="FIND_ZONE"
+                self.enter_pair_check(cmd,team)
+                tracker=m.GreenLock(checking=True)
+                for _ in range(5):
+                    self.send(m.observe(ReplayFrame(Path(__file__).parent/"fixtures/solo_open.jpg"),tracker,team,self.elapsed,operator.sub))
+                self.assertEqual(self.step,"SEAT")
+                # Competition footage was captured with the guide open throughout.
+                open_photo = ReplayFrame(Path(__file__).resolve().parents[1] / "vision/samples" /
+                                         f"{team.lower()}_green_outside_fence_2300_001" / "03.bmp")
+                def open_observation():
+                    return m.observe(open_photo, tracker, team, self.elapsed, operator.sub)
+                # Reacquire using the actual open guide and the same block through the probe.
+                tracker = m.GreenLock(checking=True)
+                for _ in range(13):
+                    obs = open_observation()
+                    self.send(obs)
+                    self.assertEqual(self.claw, CLAW_ESCORT_US)
+                    if self.step == "PROBE":
+                        break
+                self.assertEqual(self.step, "PROBE")
+                self.send(open_observation())
+                self.assertEqual(self.v, 22)
+                for delta in (24, 0, 0):
+                    self.send(open_observation(), delta=delta)
+                    self.stop_check()
+                self.assertEqual((self.step, self.delivered), (goal, 0))
                 self.send(cmd="0")
 
     def test_closed_offset_is_not_open_or_weak_permission(self):
@@ -2870,7 +2924,7 @@ class TripTest(unittest.TestCase):
     def test_official_occupied_bay_blocks_release(self):
         self.escort()
         self.until((0, 0, 0, 0, m.ZONE, 0), "HOLD", limit=4)
-        self.assertEqual((self.claw, self.delivered), (CLAW_OPEN_US, 0))
+        self.assertEqual((self.claw, self.delivered), (CLAW_ESCORT_US, 0))
         self.stop_check()
 
     def test_pair_turn_settles_at_160ms_and_translation_expires(self):
@@ -3164,7 +3218,7 @@ class TripTest(unittest.TestCase):
         self.send(BAY_NEAR)
         self.stop_check()
         self.until(EMPTY, "HOLD", limit=4)
-        self.assertEqual((self.claw, self.delivered), (CLAW_OPEN_US, 0))
+        self.assertEqual((self.claw, self.delivered), (CLAW_ESCORT_US, 0))
 
     def test_hazard_stops_official_bay_approach(self):
         self.escort()
@@ -3175,12 +3229,58 @@ class TripTest(unittest.TestCase):
         for _ in range(6):
             self.assertEqual(self.send(hazard), "HOLD")
             self.stop_check()
-            self.assertEqual((self.claw, self.delivered), (CLAW_OPEN_US, 0))
+            self.assertEqual((self.claw, self.delivered), (CLAW_ESCORT_US, 0))
 
     def test_no_delivery_if_block_follows(self):
         self.release()
         self.until(IN, "HOLD", limit=75)
         self.assertEqual(self.delivered, 0)
+        self.stop_check()
+
+    def test_shopb_drop_operator_conflict_and_stop(self):
+        self.start()
+        self.enter_guide()
+        self.until(SEAT, "SEAT", limit=3)
+        for _ in range(3):
+            self.send(SEAT,cmd="ouhdg2")
+            self.assertEqual((self.claw,self.pitch,self.mode),(CLAW_ESCORT_US,GUIDE_US,"MISSION"))
+            self.stop_check()
+        self.send(ms=340)
+        self.stop_check()
+        self.send(cmd="0",ms=20)
+        self.assertEqual((self.claw,self.pitch,self.mode),(CLAW_OPEN_US,CENTER_US,"IDLE"))
+        for _ in range(80):
+            self.send(ms=20)
+            self.stop_check()
+        self.assertEqual((self.actual_claw,self.actual_pitch),(CLAW_OPEN_US,CENTER_US))
+
+    def test_shopb_ambiguous_after_turn_keeps_guard_down(self):
+        self.probe()
+        self.send(SEAT,delta=24)
+        self.until(SEAT,"FIND_ZONE")
+        for _ in range(20):
+            self.send(ZONE_ONLY)
+            if self.pitch == GUIDE_US:
+                break
+        self.wait_for_guide()
+        for _ in range(20):
+            self.send(LOST)
+            self.stop_check()
+            self.assertEqual(self.claw,CLAW_ESCORT_US)
+        self.assertEqual(self.step,"HOLD")
+
+    def test_shopb_zone_full_sweep_brakes(self):
+        self.probe()
+        self.send(SEAT,delta=24)
+        self.until(SEAT,"FIND_ZONE")
+        self.assertEqual(self.send(LOST,yaw=3600),"HOLD")
+        self.stop_check()
+
+    def test_shopb_second_warning_brakes(self):
+        self.start()
+        self.send(OPPONENT)
+        self.recover_to_search()
+        self.assertEqual(self.send(OPPONENT),"HOLD")
         self.stop_check()
 
     def test_complete_and_stop(self):
@@ -3236,6 +3336,7 @@ class TripTest(unittest.TestCase):
         self.escort()
         for _ in range(3):
             self.send(BAY_NEAR)
+        self.wait_guard_up()
         self.assertEqual(self.send(EMPTY, view="ZONE"), "ESCORT")
         self.assertEqual(self.v, 22)
         self.assertEqual(self.send(EMPTY, view="ZONE", delta=84), "ESCORT")
@@ -3250,6 +3351,7 @@ class TripTest(unittest.TestCase):
         self.escort()
         for _ in range(3):
             self.send(BAY_NEAR)
+        self.wait_guard_up()
         self.assertEqual(self.send(EMPTY, view="ZONE"), "ESCORT")
         self.assertEqual(self.v, 22)
         self.assertEqual(self.send(ms=140), "ESCORT")
@@ -3277,6 +3379,7 @@ class TripTest(unittest.TestCase):
                 self.escort()
                 for _ in range(3):
                     self.send(BAY_NEAR)
+                self.wait_guard_up()
                 self.assertEqual(self.send(EMPTY, view="ZONE"), "ESCORT")
                 self.assertEqual(self.v, 22)
                 self.assertEqual(self.send(observation, view=view), "HOLD")
@@ -3313,7 +3416,7 @@ class TripTest(unittest.TestCase):
             self.fail(f"Expected {phase}, got {self.step}, last packet {obs}")
 
         # dy=60 adds 15 us/frame until the near-mouth size gate is met.
-        advance("PROBE", limit=67)
+        advance("PROBE", limit=72)
         advance("PROBE")
         if team == "DIRECT":
             advance("ALIGN_DELIVERY", delta=24)

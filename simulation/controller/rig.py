@@ -14,7 +14,8 @@ def make(objects,yaw=0,left=.65,right=.65,mu=.4,film=.10,skew=0,dt=.001,side=0,s
  <geom name="redmat" type="box" pos=".15 .18 .00001" size=".30 .15 .00001" contype="0" conaffinity="0" rgba=".86 .11 .17 1"/>
  <geom name="divider"  type="box" pos=".15 .18 .01" size=".01 .15 .01" contype="1" conaffinity="6"/>
  <geom name="wall" type="box" pos="-.16 .18 .01" size=".01 .15 .01" contype="1" conaffinity="6"/>
- <geom name="rear" type="box" pos="0 .34 .01" size=".15 .01 .01" contype="1" conaffinity="6"/>
+ <geom name="rear" type="box" pos=".15 .315 .01" size=".33 .015 .01" contype="1" conaffinity="6"/>
+ <geom name="rightwall" type="box" pos=".465 .18 .01" size=".015 .15 .01" contype="1" conaffinity="6"/>
  <body name="car" pos="0 -.1654 .00004" euler="0 0 {yaw}"><freejoint/>
  <inertial pos="0 -.115 .067" mass=".94" diaginertia=".006 .0045 .008"/>
  """

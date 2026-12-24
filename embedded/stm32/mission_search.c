@@ -64,6 +64,10 @@ void recover(int opponent)
         age = 0U;
     }
     if (stage.recover.phase == PIVOT_AWAY) {
+        if (opponent && age >= 2200U) {
+            hold_capture("recovery view still blocked");
+            return;
+        }
         if (age < (unstick ? 500U : 700U) || opponent) {
             chassis_set_vw(0, PIVOT_MAX_RPM);
             return;

@@ -74,7 +74,10 @@ static uint32_t slew_u32(uint32_t cur, uint32_t tgt, uint32_t step)
 
 void servo_update_10ms(void)
 {
-    g_servo.gimbal_cur = slew_u32(g_servo.gimbal_cur, g_servo.gimbal_tgt, SERVO_SLEW_10MS);
+    /* One joint at a time. Finish the guard sweep before following a
+     * queued camera command. An idle/stop command can reverse the guard. */
+    if (g_servo.claw_cur == g_servo.claw_tgt)
+        g_servo.gimbal_cur = slew_u32(g_servo.gimbal_cur, g_servo.gimbal_tgt, SERVO_SLEW_10MS);
     g_servo.claw_cur   = slew_u32(g_servo.claw_cur,   g_servo.claw_tgt,   SERVO_SLEW_10MS);
     TIM9->CCR1 = g_servo.gimbal_cur;
     TIM9->CCR2 = g_servo.claw_cur;

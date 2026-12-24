@@ -50,7 +50,7 @@
 #define ZONE_FIRST_RPM 0 /* Disabled until the powered crossing trial. */
 #endif
 #define GIMBAL_LOOK_FAR_US      1600U   /* horizontal bay view */
-#define GIMBAL_LOOK_NEAR_US     2300U   /* guide inspection, both claw tips visible */
+#define GIMBAL_LOOK_NEAR_US     2300U   /* ShopB inspection, nominal 36 deg; calibrate */
 #define GIMBAL_UP_MAX_US        1100U   /* verified interference-free up limit */
 #define GIMBAL_DN_MAX_US        2400U   /* mechanical limit, allows 2400 us low scan */
 #define GIMBAL_DY_DEADBAND_PX   24      /* +/-24 px vertical deadband */
@@ -60,8 +60,8 @@
 
 /* --- Verified MG90S Front Claw (PE6 / TIM9_CH2, 50 Hz) --- */
 #define CLAW_CENTER_US          1500U
-#define CLAW_OPEN_US            1240U   /* wide open / start posture */
-#define CLAW_ESCORT_US          1800U   /* legacy DIR and manual posture */
+#define CLAW_OPEN_US            1240U   /* ShopB guard raised, nominal 106 deg; verify horn */
+#define CLAW_ESCORT_US          1800U   /* ShopB guard down, nominal 0 deg; verify horn */
 #define CLAW_MIN_LIMIT_US       1220U
 #define CLAW_MAX_LIMIT_US       1820U
 

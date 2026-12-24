@@ -183,9 +183,17 @@ def inside_guide_roi(box, mouth_roi=GUIDE_ROI):
     return x >= gx and y >= gy and x + w <= gx + gw and y + h <= gy + gh
 
 
+def shopb_face(blob):
+    # Raised oval, 36-degree inspection. Only a centered, complete face.
+    x, y, w, h = blob.rect()
+    return (142 <= w <= 175 and 92 <= h <= 113 and 13*h <= 10*w <= 17*h
+            and 375 <= y+h < HEIGHT and abs(x+w//2-WIDTH//2) <= 35
+            and 12000 <= blob.pixels() <= 21000 and 100*blob.pixels() >= 85*w*h)
+
+
 def mouth_size(blob):
     x, y, w, h = blob.rect()
-    return (y > 0 and y + h <= HEIGHT and
+    return shopb_face(blob) or (y > 0 and y + h <= HEIGHT and
             min(w, h) >= 150 and max(w, h) <= 340 and
             20 * max(w, h) <= 29 * min(w, h) and
             y + h >= 370 and 90 <= blob.cx() <= 550 and 245 <= blob.cy() <= 395)
@@ -227,6 +235,12 @@ def in_guide(blob, blobs, carrying=False, mouth_roi=GUIDE_ROI, open_guide=False)
         ox, oy, ow, oh = other.rect()
         # Ignore tiny glare/reflection specks on white claws while still blocking real fragments.
         if other.pixels() < 60 or ow * oh < 100:
+            continue
+        # A bright top face can leave a one-line green edge above its front.
+        # Never hide a second substantial component or an offset neighbour.
+        if (shopb_face(blob) and oh <= 3 and other.pixels() <= 160 and
+                x <= ox and ox+ow <= x+width and 40 <= y-oy <= 110 and
+                ow*4 >= width*3 and abs(ox+ow//2 - x-width//2) <= 5):
             continue
         # Thin reflections along the rail on the target edge.
         if (ow <= 10 and oh <= 26 and other.pixels() <= 100 and
@@ -810,7 +824,11 @@ def observe_zone(frame, team, box, tracker):
         x, y, w, h = blob.rect()
         if y <= 1 or y + h >= HEIGHT - 1:
             continue
-        if (9 * h < w or (5 * h > 6 * w and x > 1 and x + w < WIDTH - 1)
+        # Thin far-floor strips can steer only during LOOK. The pair,
+        # divider and purple rail tests still apply. Never authorize a
+        # crossing, a release or a score from this relaxed aspect ratio.
+        far = tracker.looking_up and not tracker.delivery_view and h >= 6 and w >= 80
+        if ((22 if far else 9) * h < w or (5 * h > 6 * w and x > 1 and x + w < WIDTH - 1)
                 or 5 * blob.pixels() < 2 * w * h):
             continue
         regions.append((x, y, w, h))
@@ -837,6 +855,8 @@ def observe_zone(frame, team, box, tracker):
         return None
     tracker.zone_box = target
     tracker.zone_misses = 0
+    if target[2] > 9 * target[3]:
+        return target[0] + target[2] // 2 - 320, False
     return target[0] + target[2] // 2 - 320, zone_inside(frame, team, target, box)
 
 

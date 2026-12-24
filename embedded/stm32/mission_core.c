@@ -390,7 +390,9 @@ static void step_auto_mission(void)
         return;
     }
     if (opponent && g_app.mstep != MS_RETRY_BACKOFF) {
-        if (bay_travel()) hold_capture("opponent at bay");
+        if (g_app.mstep == MS_SEARCH_GREEN && ++trip.search_warnings >= 2)
+            hold_capture("repeated opponent warning during search");
+        else if (bay_travel()) hold_capture("opponent at bay");
         else relocate("opponent zone");
         return;
     }

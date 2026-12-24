@@ -45,6 +45,8 @@ void delivery_begin(void)
 {
     enter_step(g_app.team == TEAM_UNSET ? MS_ALIGN_DELIVERY : MS_FIND_ZONE);
     stage.delivery.delivery_start_ms = hal_millis();
+    stage.delivery.scan_start_yaw = imu_get_yaw_tdeg();
+    trip.search_warnings = 0;
     if (g_app.team != TEAM_UNSET) set_gaze(GIMBAL_LOOK_FAR_US);
 }
 
@@ -73,7 +75,12 @@ int delivery_ready(const mission_vision_t *v, int new_frame)
         stage.delivery.escort_samples = 0;
         chassis_stop();
         step_ctx.evidence = 0U;
-        if (new_frame && ++step_ctx.misses >= drop_limit) retry_capture("block left guide");
+        if (new_frame && ++step_ctx.misses >= drop_limit) {
+            /* After a turn the block can be under the lens. Keep the guard
+             * down instead of backing up and reacquiring it indefinitely. */
+            if (g_app.mstep == MS_FIND_ZONE) hold_capture("guard contents uncertain");
+            else retry_capture("block left guide");
+        }
         return 0;
     }
     if (direct && new_frame) {
@@ -184,6 +191,11 @@ static void visual_delivery(const mission_vision_t *v, int new_frame)
     int near_view = stage.delivery.view.gaze_us == GIMBAL_LOOK_NEAR_US;
 
     if (g_app.mstep == MS_FIND_ZONE) {
+        /* Continuous IMU yaw. Do not orbit with a captured block indefinitely. */
+        if (!near_view && magnitude(imu_get_yaw_tdeg() - stage.delivery.scan_start_yaw) >= 3600) {
+            hold_capture("bay unseen after full sweep");
+            return;
+        }
         if (settle_view(&stage.delivery.view, near_view, now, trip.session) || !new_frame) return;
         if (near_view) {
             if (!(v->flags & MV_SEATED) && now - mission_view()->gaze_ms >= 400U) {
@@ -222,6 +234,12 @@ static void visual_delivery(const mission_vision_t *v, int new_frame)
                                     ZONE_FIRST_PUSH_MM, -5};
         push_result_t result;
         if (!bay_motion_ok(v)) return;
+        /* The oval lip sits at 17 mm. Raise it before the 20 mm ramp. */
+        if (servo_get_claw_us() != CLAW_OPEN_US) {
+            chassis_stop();
+            if (now - stage.delivery.phase_ms > 1500U) hold_capture("guard lift timeout");
+            return;
+        }
         result = push_step(&push, 1);
         if (result == PUSH_REVERSED) hold_capture("bay travel reversed");
         else if (result == PUSH_REACHED) {
@@ -264,6 +282,8 @@ static void visual_delivery(const mission_vision_t *v, int new_frame)
             stage.delivery.delivery_yaw_tdeg = imu_get_yaw_tdeg();
             chassis_zero_odom();
             stage.delivery.bay_phase = BAY_CROSS;
+            stage.delivery.phase_ms = now;
+            servo_set_claw_target(CLAW_OPEN_US);
         }
         return;
     }

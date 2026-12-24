@@ -68,7 +68,8 @@ void approach(const mission_vision_t *v, int new_frame, uint32_t age)
     switch (result) {
     case APPROACH_SEATED:
         enter_step(MS_VERIFY_SEAT);
-        servo_set_claw_target(mission_claw_us(CLAW_ESCORT_US));
+        servo_set_gimbal_target(GIMBAL_LOOK_NEAR_US);
+        servo_set_claw_target(CLAW_ESCORT_US);
         break;
     case APPROACH_PAIR_AT_MOUTH:
         dbg_puts("[PAIR] entry -> check\r\n");
@@ -177,7 +178,8 @@ void check_seat(const mission_vision_t *v, int new_frame, uint32_t age)
         relocate("not single in claw");
         return;
     }
-    if (age < 800U || servo_get_claw_us() != mission_claw_us(CLAW_ESCORT_US) || !new_frame) return;
+    if (age < 800U || servo_get_claw_us() != CLAW_ESCORT_US ||
+        servo_get_gimbal_us() != GIMBAL_LOOK_NEAR_US || !new_frame) return;
     if (hal_millis() - v->rx_tick_ms >= PUSH_FRAME_MS) {
         step_ctx.evidence = step_ctx.multi_frames = stage.capture.lost = 0;
         return;
@@ -218,7 +220,7 @@ static int probe_geometry(const mission_vision_t *v)
     return v->track == 1 && (v->flags & MV_TARGET) &&
            !(v->flags & (MV_WAIT | MV_MULTI | MV_OPPONENT)) &&
            servo_get_gimbal_us() >= MOUTH_MIN_PITCH_US &&
-           servo_get_claw_us() == mission_claw_us(CLAW_ESCORT_US) &&
+           servo_get_claw_us() == CLAW_ESCORT_US &&
            guide_alignment(v, g_app.team != TEAM_UNSET) && v->dy > 0 &&
            v->pixels >= VISION_CLOSE_AREA_PX &&
            magnitude(v->dx - stage.capture.ref_dx) <= 55 &&
@@ -233,7 +235,12 @@ static int probe_geometry(const mission_vision_t *v)
 void probe(const mission_vision_t *v, int new_frame, uint32_t age)
 {
     const chassis_telemetry_t *ch = chassis_get_telemetry();
-    int moving = chassis_get_odom_mm() < PROBE_MM;
+    /* The small ShopB face reaches the image edge before a 24 mm probe.
+     * Keep the same stop-and-recheck requirement with a shorter travel. */
+    int compact = stage.capture.ref_pixels >= 12000 && stage.capture.ref_pixels <= 21000 &&
+                  stage.capture.ref_dy >= 95 && stage.capture.ref_dy <= 125 &&
+                  magnitude(stage.capture.ref_dx) <= 35;
+    int moving = chassis_get_odom_mm() < (compact ? 16 : PROBE_MM);
     int strict = seated(v);
     int i;
     if (age > 2500U) {
@@ -311,7 +318,8 @@ void check_mouth(const mission_vision_t *v, int new_frame, uint32_t now)
         stage.capture.approach.close_seen = 1;
         trip.last_motion_ms = now;
         enter_step(MS_VERIFY_SEAT);
-        servo_set_claw_target(mission_claw_us(CLAW_ESCORT_US));
+        servo_set_gimbal_target(GIMBAL_LOOK_NEAR_US);
+        servo_set_claw_target(CLAW_ESCORT_US);
     } else if (v->flags || v->track) {
         step_ctx.misses = 0U;
     } else if (++step_ctx.misses >= CONFIRM_FRAMES) {

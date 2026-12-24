@@ -4,7 +4,7 @@ sys.path.insert(0,'deps')
 import numpy as np,cv2,onnxruntime as rt
 cv2.setNumThreads(1)
 o=rt.SessionOptions();o.intra_op_num_threads=2;o.inter_op_num_threads=1
-session=rt.InferenceSession('rescue.onnx',o,providers=['CPUExecutionProvider'])
+session=rt.InferenceSession(os.getenv('SHOPB_ONNX','../../vision/k230/shopb/shopb.onnx'),o,providers=['CPUExecutionProvider'])
 def detect(rgb,conf=.24):
  b=np.full((224,224,3),114,np.uint8);b[28:196]=cv2.resize(rgb,(224,168))
  heads=session.run(None,{'rgb':np.ascontiguousarray(b.transpose(2,0,1)[None],dtype=np.float32)/255})

@@ -42,7 +42,7 @@ typedef struct {
     int32_t session, seq;
     uint32_t count, last_cmd_ms, link_lost_ms, last_motion_ms, delivered_cnt;
     int link_paused;
-    int wheel_faults, healthy_ticks;
+    int wheel_faults, healthy_ticks, search_warnings;
     uint32_t retries, claw_jams;
     int search_dir, low_scan, dipped, nudged, cluster_breaks, pair_attempts, local_relooks;
     int32_t nudge_yaw_tdeg;
@@ -76,7 +76,7 @@ typedef struct {
     enum { BAY_ALIGN, BAY_APPROACH, BAY_CROSS, BAY_BACK, BAY_EMPTY, BAY_DROP } bay_phase;
     int bay_search_dir;
     uint32_t bay_view_ms, bay_view_cnt;
-    int32_t return_yaw_tdeg, delivery_yaw_tdeg;
+    int32_t return_yaw_tdeg, delivery_yaw_tdeg, scan_start_yaw;
     uint32_t delivery_start_ms, phase_ms, escort_samples, seat_ms;
     int32_t seat_mm, ref_dx, ref_dy, ref_pixels;
 } mission_delivery_t;
@@ -113,7 +113,10 @@ static __inline mission_view_t *mission_view(void)
 
 static __inline uint32_t mission_claw_us(uint32_t direct_us)
 {
-    return g_app.team == TEAM_UNSET ? direct_us : CLAW_OPEN_US;
+    /* ShopB uses the same guard for both teams. Keep it raised during
+     * separation so a neighbour cannot be trapped by a partial drop. */
+    if (direct_us == CLUSTER_CLAW_US && g_app.team != TEAM_UNSET) return CLAW_OPEN_US;
+    return direct_us;
 }
 
 static __inline int confirmed(int valid, int new_frame)

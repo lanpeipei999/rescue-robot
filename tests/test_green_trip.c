@@ -101,8 +101,11 @@ static void advance_servos(int stall_claw)
 {
     uint32_t goal = g_servo.claw_tgt;
     if (stall_claw) servo_set_claw_target(servo_get_claw_us());
-    servo_update_10ms();
-    servo_update_10ms();
+    for (int i=0; i<2; ++i) {
+        uint32_t pitch = servo_get_gimbal_us(), guard = servo_get_claw_us();
+        servo_update_10ms();
+        assert(pitch == servo_get_gimbal_us() || guard == servo_get_claw_us());
+    }
     if (stall_claw) servo_set_claw_target(goal);
     assert(TIM9->CCR1 == servo_get_gimbal_us() && TIM9->CCR2 == servo_get_claw_us());
 }

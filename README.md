@@ -31,3 +31,5 @@
 稳定版放在 `main`。机械、电控、视觉、仿真分别在 `codex/mechanical`、`codex/firmware`、`codex/vision`、`codex/simulation` 开发。模块通过拉取请求汇入 `codex/integration`，联调通过后再提到 `main`。保留提交历史，避免强推共享分支。
 
 每次推送和拉取请求都在 GitHub Actions 执行上面的主机回归，也可手动运行 Robot regression。合并前查看 host 结果，并在请求中记录涉及的硬件、接线、未验证项。主机测试不包含 Keil 构建、实车验收或打印。
+
+[ShopB 翻框、云台和视觉联调记录](docs/ShopB联调.md)
