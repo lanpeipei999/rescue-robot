@@ -105,7 +105,7 @@ class CommandReader:
                 fields = body.split(",")
                 if (checksum(body) == code.upper() and len(fields) == 3
                         and fields[0] == "C"
-                        and fields[1] in ("DIRECT", "RED", "BLUE", "STOP", "LOOK", "GUIDE", "DEEP", "LEFT", "RIGHT", "EDGE", "MIX", "MID", "TRACK", "FAN", "PAD", "CUT",
+                        and fields[1] in ("DIRECT", "RED", "BLUE", "STOP", "LOOK", "GUIDE", "DEEP", "LEFT", "RIGHT", "EDGE", "MIX", "MID", "TRACK", "FAN", "PAD", "RIM", "TIP", "KEEP", "CUT",
                                           "CHECK", "CHECK_RED", "CHECK_BLUE", "ZONE", "EMPTY", "DROP")
                         and fields[2].isdigit() and len(fields[2]) <= 10):
                     session = int(fields[2])
@@ -303,6 +303,8 @@ class GreenLock:
         self.edge = False
         self.mixed = False
         self.cutting = False
+        self.handoff = None
+        self.rim = False
         self.pick_pitch = 0
         self.pick_lock = None
         self.wing = 0
@@ -314,15 +316,24 @@ class GreenLock:
         self.pair_ms = None
 
     def select_view(self, command):
+        # Snapshot the last ground edge before the camera leaves 12 degrees.
+        # Keep this reference fixed while the gimbal is moving.
+        if command == "KEEP":
+            if self.pick_pitch == 12 and self.handoff is None:
+                self.handoff = self.pick_lock
+            return
+        if command != "TIP" or self.pick_pitch != 12:
+            self.handoff = None
         self.delivery_view = None
         self.edge = command == "EDGE"
         self.wing = -1 if command == "LEFT" else 1 if command == "RIGHT" else 0
         self.deep = False
         self.mixed = 32 if command == "MID" else command == "MIX"
         self.cutting = command == "CUT"
-        self.pick_pitch = 12 if command=="FAN" else 32 if command=="PAD" else 0
+        self.rim = command in ("RIM", "TIP")
+        self.pick_pitch = 12 if command in ("FAN","RIM") else 32 if command in ("PAD","TIP") else 0
         self.pick_lock = None
-        if command in ("MIX", "MID", "TRACK", "FAN", "PAD", "CUT"):
+        if command in ("MIX", "MID", "TRACK", "FAN", "PAD", "RIM", "TIP", "KEEP", "CUT"):
             self.guide_view = self.looking_up = False
         else:
             self.set_gaze(command == "LOOK")
@@ -1719,9 +1730,13 @@ def pickup_view(frame, tracker, team):
         return (0,0,0,0,OPPONENT,0)
     greens = []
     objects = []
+    high = pitch==32 and tracker.pick_lock and tracker.pick_lock[1]>=460
     for kind, lab in (("green", (15,100,-80,-14,4,82)), ("cyan", LIGHT_BLUE),
                       ("orange", (15,95,12,75,18,96)), ("black", (0,14,-10,10,-10,10))):
-        for b in frame.find_blobs([lab], roi=(0,65,640,415),
+        # Restore the top of a distant, already tracked green. Keep the
+        # foreground masks and their rejection thresholds unchanged.
+        top = 0 if high and kind=="green" else 65
+        for b in frame.find_blobs([lab], roi=(0,top,640,HEIGHT-top),
                                   pixels_threshold=220, area_threshold=240):
             x,y,w,h = b.rect()
             if w < 10 or h < 9 or w >= 620 or (kind=="black" and y==65):
@@ -1758,8 +1773,8 @@ def pickup_view(frame, tracker, team):
         x,y,w,h = b.rect()
         if x < 3 or x+w > 637 or r < 13 or h < 16 or w*h > 2*b.pixels():
             continue
-        # A wide outline can guide a cut. Do not begin a fresh pickup
-        # on it. A widening tracked face may still show one supported edge.
+        # Only the post-cut rim scan may acquire a supported end of
+        # a wide face. It must still pass the mouth and deep checks.
         ends = (0,) if r<=31 else (-1,1)
         for side in ends:
             a = u+side*(r-21)
@@ -1807,21 +1822,35 @@ def pickup_view(frame, tracker, team):
                     rank = min(85,clearance)-abs(dx)*.18-.15*v
                     if spread is None or rank>spread[0]:
                         spread = (rank,dx,sign*int(v/2),b.pixels())
-            if (space < (36 if pitch==12 else 24) or side) and not tracker.pick_lock:
-                continue
+            if tracker.handoff and pitch == 32:
+                px, py = tracker.handoff
+                if abs(a-px) > 22 or v-py > 25 or py-v > (120 if py<=186 else 25):
+                    continue
+            elif (space < (36 if pitch==12 else 24) or side) and not tracker.pick_lock:
+                if not tracker.rim or v < 130 or space < 4:
+                    continue
             score = min(100,space) - .11*v - .18*abs(a) - (50 if side else 0)
             if tracker.pick_lock:
                 last_x,last_y = tracker.pick_lock
                 drift = abs(a-last_x)+abs(v-last_y)
                 if drift>max(75,v*.45):
                     continue
+                # An in-place pivot preserves range about the wheel axle
+                # (72 mm behind the plate), even when image x changes fast.
+                if pitch==32 and last_y>280 and abs(last_x)*5>last_y+55:
+                    dr = (a*a+(v+72)**2-last_x*last_x-(last_y+72)**2)/(2*(last_y+72))
+                    if abs(dr)>18:
+                        continue
+                    drift += 2*abs(dr)
                 score = -drift
             if best is None or score>best[0]:
                 best = (score,int(round(a)),int(round(v)),b.pixels())
     if best:
+        if pitch == 32:
+            tracker.handoff = None
         tracker.pick_lock = best[1:3]
         return (1,best[1],best[2],best[3],TARGET|PICK|(PICK_NEAR if pitch==32 else 0),0)
-    if pitch==12 and greens and not tracker.pick_lock:
+    if pitch==12 and greens and not tracker.pick_lock and not tracker.rim:
         if spread:
             cut = (0,spread[1],spread[2],spread[3],CLUSTER|SCATTER,0)
         else:
@@ -2114,7 +2143,7 @@ def run(red_zone_preview=False):
                 Display.show_image(frame)
                 continue
             for command, token in reader.feed(read()):
-                if command in ("LOOK", "GUIDE", "DEEP", "LEFT", "RIGHT", "EDGE", "MIX", "MID", "TRACK", "FAN", "PAD", "CUT", "ZONE", "EMPTY", "DROP"):
+                if command in ("LOOK", "GUIDE", "DEEP", "LEFT", "RIGHT", "EDGE", "MIX", "MID", "TRACK", "FAN", "PAD", "RIM", "TIP", "KEEP", "CUT", "ZONE", "EMPTY", "DROP"):
                     if token != session:
                         continue
                     if command in ("ZONE", "EMPTY", "DROP"):

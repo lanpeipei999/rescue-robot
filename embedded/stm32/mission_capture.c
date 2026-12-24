@@ -132,30 +132,35 @@ static void pickup_approach(const mission_vision_t *v, int fresh, uint32_t age)
     if (c->pick_mode == 2) {
         chassis_stop();
         if (servo_get_gimbal_us() == CLUSTER_SCAN_PITCH_US) {
-            k230_send_cmd("PAD", trip.session);
+            k230_send_cmd(trip.rim ? "TIP" : "PAD", trip.session);
             c->pick_mode = 3;
         }
         return;
     }
     if (v->flags != (MV_TARGET | MV_PICK | (c->pick_mode == 3 ? MV_PICK_NEAR : 0))) {
         if (c->pick_mode == 3 && v->flags == (MV_TARGET | MV_PICK))
-            k230_send_cmd("PAD", trip.session);
+            k230_send_cmd(trip.rim ? "TIP" : "PAD", trip.session);
         chassis_stop();
         step_ctx.evidence = 0;
         if (++step_ctx.misses >= 3U) relocate("pickup edge lost");
         return;
     }
     step_ctx.misses = 0;
+    c->range = mm;
     if (c->pick_mode == 1 && mm < 245 && magnitude(dx)<48) {
         chassis_stop();
         c->pick_x = dx;
         c->pick_y = mm;
         c->pick_mode = 2;
+        if (trip.rim) k230_send_cmd("KEEP", trip.session);
         servo_set_gimbal_target(CLUSTER_SCAN_PITCH_US);
         return;
     }
     if (c->pick_mode == 3 && c->pick_y) {
-        if (magnitude(dx-c->pick_x)>85 || magnitude(mm-c->pick_y)>120) {
+        /* Wheels are stopped during handoff. The 12 degree image clips
+         * a close lower edge at about 185 mm, so allow inward motion only. */
+        if (magnitude(dx-c->pick_x)>22 || mm-c->pick_y>25 ||
+            c->pick_y-mm>(c->pick_y<=186 ? 120:25)) {
             relocate("pickup changed at pitch switch");
             return;
         }

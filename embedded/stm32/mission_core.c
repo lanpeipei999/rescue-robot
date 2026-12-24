@@ -423,7 +423,8 @@ static void step_auto_mission(void)
         chassis_stop();
         stage.search.mix_requested = 1;
         if (trip.scattered && deep_view())
-            k230_send_cmd(servo_get_gimbal_us()==GIMBAL_HOME_US ? "FAN" : "PAD", trip.session);
+            k230_send_cmd(servo_get_gimbal_us()==GIMBAL_HOME_US ? (trip.rim ? "RIM" : "FAN") :
+                          (trip.rim ? "TIP" : "PAD"), trip.session);
         else k230_send_cmd(servo_get_gimbal_us() == GIMBAL_HOME_US ? "MIX" : "MID", trip.session);
         return;
     }

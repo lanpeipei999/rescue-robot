@@ -25,6 +25,11 @@ void start_search(void)
 void begin_recovery(mission_step_t step, const char *reason)
 {
     int near = stage_kind == STAGE_CAPTURE && stage.capture.approach.near;
+    /* A lost distant rim lock does not justify another 140 mm reverse.
+     * Preserve the normal withdrawal for mouth, jam and unstick recovery. */
+    int pivot = trip.rim && stage_kind == STAGE_CAPTURE && stage.capture.pick_mode &&
+        g_app.mstep == MS_ALIGN_APPROACH && stage.capture.range >= 330 &&
+        step_ctx.misses >= 3U && step == MS_RELOCATE;
     trip.guard_escape = 0;
     chassis_stop();
     dbg_puts(step == MS_UNSTICK ? "[UNSTICK] " : "[RELOCATE] ");
@@ -40,7 +45,7 @@ void begin_recovery(mission_step_t step, const char *reason)
     servo_set_claw_target(CLAW_OPEN_US);
     servo_set_gimbal_target(trip.scattered ? GIMBAL_HOME_US : CLUSTER_SCAN_PITCH_US);
     chassis_zero_odom();
-    stage.recover.phase = BACK_UP;
+    stage.recover.phase = pivot ? PIVOT_AWAY : BACK_UP;
     stage.recover.phase_ms = hal_millis();
     if (trip.link_paused) trip.link_lost_ms = stage.recover.phase_ms;
     trip.retries = 0U;
@@ -234,6 +239,19 @@ static void remember_search_side(int32_t dx)
     else if (dx < -VISION_DX_DEADBAND_PX) trip.search_dir = 1;
 }
 
+static int inspect_rim(const mission_vision_t *v)
+{
+    int range_mm;
+    if (trip.cuts < 5 || !deep_view() || !(v->flags & MV_SCATTER)) return 0;
+    range_mm = 2 * magnitude(v->dy);
+    if (range_mm >= 400) return 1;
+    if (trip.cut_retreats >= 2) return trip.same_sector % 3 != 1;
+    if (trip.cut_retreats && range_mm >= 300) return 1;
+    return !trip.nav_lost && BAY_LAUNCH_Y_MM < 0 &&
+        trip.y_q10/1024 - BAY_LAUNCH_Y_MM > 1500 &&
+        nav_sine(imu_get_yaw_tdeg()/10+90) < 0;
+}
+
 void search_green(const mission_vision_t *v, int new_frame, uint32_t age)
 {
     switch (low_scan_step(&stage.search.scan, v, new_frame, age, trip.search_dir, !trip.dipped)) {
@@ -286,9 +304,17 @@ void search_green(const mission_vision_t *v, int new_frame, uint32_t age)
             trip.same_sector++;
             trip.search_dir = trip.last_cut_sign ? trip.last_cut_sign : (v->dx > 0 ? -1 : 1);
             stage.search.scan.cluster_frames = 0;
-            if (trip.cuts >= 5 && trip.same_sector % 3 == 1) {
+            /* Keep the low look between short changes of bearing. Once
+             * the pile recedes, inspect its ends from here instead. */
+            if (inspect_rim(v)) {
+                trip.rim = 1;
+                k230_send_cmd("RIM", trip.session);
+            } else if (trip.cuts >= 5 && trip.same_sector % 3 == 1) {
                 start_low_search();
-            } else relocate("repeated cut");
+            } else {
+                if (trip.cuts >= 5) trip.cut_retreats++;
+                relocate("repeated cut");
+            }
             return;
         }
         /* Heading and image centre approximate the last push corridor. */
@@ -304,6 +330,8 @@ void search_green(const mission_vision_t *v, int new_frame, uint32_t age)
             if (v->flags & MV_SCATTER) {
                 trip.scattered = 1;
                 stage.search.cluster_phase = CUT_AIM;
+                stage.search.cut_far = magnitude(v->dy) > 225 &&
+                                       magnitude(v->dx) > 220;
             }
             stage.search.cluster_phase_ms = hal_millis();
             stage.search.cluster_lost = 0;
@@ -348,7 +376,7 @@ static void cut_phase(int phase, uint32_t now)
 
 static void cut_cluster(const mission_vision_t *v, int fresh, uint32_t now, uint32_t age)
 {
-    int32_t heading = trip.nudge_yaw_tdeg;
+    int32_t heading = trip.nudge_yaw_tdeg, aim;
     if (!imu_get_state()->online || servo_get_claw_us() != CLAW_OPEN_US ||
         now - v->rx_tick_ms >= PUSH_FRAME_MS || age > 3200U) {
         hold_capture("scatter guard");
@@ -373,6 +401,8 @@ static void cut_cluster(const mission_vision_t *v, int fresh, uint32_t now, uint
           trip.y_q10/1024 > 1740 + BAY_LAUNCH_Y_MM &&
           nav_sine(imu_get_yaw_tdeg()/10+90) > 0)) &&
         (stage.search.cluster_phase == CUT_PUSH || stage.search.cluster_phase == CUT_SWEEP)) {
+        if ((v->flags & MV_HAZARD) && stage.search.cluster_phase == CUT_PUSH)
+            trip.cut_vetoes++;
         trip.nudge_yaw_tdeg = imu_get_yaw_tdeg();
         cut_phase(CUT_BACK, now);
         return;
@@ -382,8 +412,15 @@ static void cut_cluster(const mission_vision_t *v, int fresh, uint32_t now, uint
         if (age > 2200U) { relocate("unstable cut target"); return; }
         if (!fresh) return;
         if (!(v->flags & MV_SCATTER)) { start_search(); return; }
-        if (magnitude(v->dx) > 20) {
-            chassis_set_vw(0, v->dx > 0 ? -22 : 22);
+        /* If every stroke was vetoed, try the other sight lines.
+         * At the far image edge, centre first to avoid losing the target.
+         * CUT still vetoes blue. */
+        aim = v->dx;
+        if (trip.cut_vetoes >= 2 && trip.cut_vetoes == trip.cuts && deep_view() &&
+            !stage.search.cut_far)
+            aim += (v->dy > 0 ? 1 : -1) * (trip.cuts == 2 ? 85 : -55);
+        if (magnitude(aim) > 20) {
+            chassis_set_vw(0, aim > 0 ? -22 : 22);
             return;
         }
         trip.last_cut_x = trip.x_q10/1024;
@@ -409,6 +446,7 @@ static void cut_cluster(const mission_vision_t *v, int fresh, uint32_t now, uint
         else chassis_drive_heading(90, heading);
         break;
     case CUT_SWEEP:
+        trip.cut_vetoes = 0;
         heading += stage.search.cut_sign * 460;
         if (age >= 900U || stage.search.cut_sign * imu_heading_error_tdeg(heading) < 25) {
             trip.nudge_yaw_tdeg = imu_get_yaw_tdeg();

@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 import test_green_mission as replay
+import test_hold_guard
 from test_green_negatives import ReplayFrame, cv2
 
 m = replay.m
@@ -36,6 +37,56 @@ class PickupViewTest(unittest.TestCase):
             self.assertIsNone(tracker.delivery_view)
             self.assertFalse(tracker.mixed or tracker.deep or tracker.edge or tracker.wing)
             self.assertFalse(tracker.looking_up or tracker.guide_view)
+
+    def test_rim_can_select_a_supported_end_but_never_bypass_the_mouth(self):
+        t = m.GreenLock()
+        pair = view((262,330,58,GREEN), (320,330,58,GREEN))
+        t.select_view("FAN")
+        self.assertFalse(m.pickup_view(pair,t,"RED")[4] & m.PICK)
+        t.select_view("RIM")
+        obs = m.pickup_view(pair,t,"RED")
+        self.assertEqual(obs[4], m.TARGET | m.PICK)
+        self.assertGreater(abs(obs[1]), 15)
+        t.select_view("TIP")
+        self.assertIsNone(t.pick_lock)
+        green = (262,400,110,GREEN)
+        self.assertEqual(m.pickup_view(view(green,(285,460,70,CYAN)),t,"RED")[4], m.HAZARD)
+        self.assertEqual(m.pickup_view(view(green,(217,375,10,(16,16,16))),t,"RED"), replay.EMPTY)
+        t.select_view("PAD")
+        self.assertFalse(t.rim)
+
+    def test_only_existing_far_lock_can_follow_the_green_above_row_65(self):
+        t = m.GreenLock()
+        for mode in ("PAD", "TIP"):
+            t.select_view(mode)
+            clipped = view((297,79,41,GREEN))
+            self.assertEqual(m.pickup_view(clipped,t,"RED"),replay.EMPTY)
+            self.assertEqual(m.pickup_view(view((297,81,41,GREEN)),t,"RED")[2],482)
+            self.assertEqual(m.pickup_view(clipped,t,"RED")[2],488)
+            # A nearby cyan always vetoes the lock, even in the extended ROI.
+            blocked = view((297,79,41,GREEN),(285,460,70,CYAN))
+            self.assertEqual(m.pickup_view(blocked,t,"RED")[4],m.HAZARD)
+
+    def test_tilt_snapshot_used_only_for_matching_tip_and_never_bypasses_cyan(self):
+        t = m.GreenLock()
+        t.select_view("RIM")
+        t.pick_lock = (0,205)
+        t.select_view("KEEP")
+        t.pick_lock = (110,600)  # a 12 degree projection during servo travel
+        t.select_view("KEEP")
+        t.select_view("TIP")
+        self.assertEqual(t.handoff, (0,205))
+        self.assertIsNone(t.pick_lock)
+        self.assertEqual(m.pickup_view(view((425,250,64,GREEN)),t,"RED"),replay.EMPTY)
+        blocked = view((288,250,64,GREEN),(285,460,70,CYAN))
+        self.assertEqual(m.pickup_view(blocked,t,"RED")[4],m.HAZARD)
+        self.assertEqual(m.pickup_view(view((288,250,64,GREEN)),t,"RED")[1:3],(0,205))
+        self.assertIsNone(t.handoff)
+        t.select_view("RIM")
+        t.pick_lock = (-30,185)
+        t.select_view("KEEP")
+        t.select_view("TRACK")
+        self.assertIsNone(t.handoff)
 
     def test_clear_side_and_tracking_in_ground_units(self):
         tracker = m.GreenLock()
@@ -90,6 +141,15 @@ class PickupViewTest(unittest.TestCase):
 
 
 class PickupControlTest(unittest.TestCase):
+    def test_rim_commands_and_native_recovery(self):
+        reader = m.CommandReader()
+        for command in ("RIM", "TIP", "KEEP"):
+            body = "C,%s,42" % command
+            self.assertEqual(reader.feed("$" + body + "*" + m.checksum(body)), [(command,42)])
+        test_hold_guard.GuardTest().run_guard(
+            "-I.", "-DBAY_LAUNCH_X_MM=-150", "-DBAY_LAUNCH_Y_MM=-800",
+            "-DZONE_FIRST_RPM=30", source="../../tests/test_native_search.c")
+
     def enter_native_cut(self, trip):
         trip.send(cmd="r4", ms=20)
         trip.trip_team = "RED"
