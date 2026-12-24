@@ -16,6 +16,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - run: python -m pip install Pillow
+      - run: python -m pip install Pillow numpy opencv-python-headless
+      - run: python embedded/stm32/verify_firmware.py --skip-build
       - run: gcc --version
       - run: python -m unittest discover -s tests -v

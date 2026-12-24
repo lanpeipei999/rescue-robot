@@ -22,7 +22,7 @@
 
 ## 主机回归
 
-在仓库根目录运行 `python -m unittest discover -s tests`。需要 Python、Pillow 和 GCC。此命令不烧录、不发车。先阅读 [模块说明](simulation/README.md) 再运行闭环实验。
+在仓库根目录运行 `python -m unittest discover -s tests`。需要 Python、Pillow、NumPy、opencv-python-headless 和 GCC。此命令不烧录、不发车。先阅读 [模块说明](simulation/README.md) 再运行闭环实验。
 
 本仓库为工程快照。保留当前开发所需的源文件与验证资料，省略历史机械迭代、重复压缩包、编译器及本机依赖目录。
 
