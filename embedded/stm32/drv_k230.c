@@ -159,7 +159,7 @@ static void accept_mission(const int32_t *fields)
     } else
 #endif
     if (flags & ~(MV_TARGET | MV_SEATED | MV_ZONE | MV_INSIDE | MV_WAIT | MV_OPPONENT | MV_MULTI | MV_CLUSTER | MV_ENTRY |
-                  MV_ZONE_NEAR | MV_MOUTH_EMPTY | MV_ZONE_CLEAR | MV_DROP_OK | MV_HAZARD | MV_ROW_END)) return;
+                  MV_ZONE_NEAR | MV_MOUTH_EMPTY | MV_ZONE_CLEAR | MV_DROP_OK | MV_HAZARD | MV_ROW_END | MV_WING | MV_OBSTRUCTED)) return;
     if ((flags & MV_ROW_END) && (flags != (MV_TARGET | MV_ROW_END) ||
         view != MV_VIEW_TRACK || dx < -80 || dx > 80 || (dx > -16 && dx < 16))) return;
     if (view != MV_VIEW_TRACK) {
@@ -182,7 +182,15 @@ static void accept_mission(const int32_t *fields)
         (!(flags & MV_WAIT) && !(flags & MV_TARGET)))) return;
     if (zone_dx < -320 || zone_dx >= 320) return;
     if (!(flags & MV_ZONE) && (zone_dx != 0 || (flags & MV_INSIDE))) return;
-    if (flags & MV_CLUSTER) {
+    if (flags == MV_HAZARD && dx) {
+        if (track || view != MV_VIEW_TRACK || (dx != -1 && dx != 1) ||
+            dy < 200 || dy > 310 || pixels) return;
+    } else if (flags & (MV_WING | MV_OBSTRUCTED)) {
+        if (!track || view != MV_VIEW_TRACK) return;
+        if (flags == MV_WING) {
+            if (dx < -95 || dx > 95 || dy < 40 || dy > 405 || pixels < 350 || pixels > 307200) return;
+        } else if (flags != MV_OBSTRUCTED || dx < -1 || dx > 1 || dy || pixels) return;
+    } else if (flags & MV_CLUSTER) {
         if (track || (flags & (MV_TARGET | MV_SEATED | MV_INSIDE | MV_WAIT | MV_MULTI)) ||
             dx < -320 || dx >= 320 || dy < -240 || dy >= 240 ||
             pixels < 1 || pixels > 640 * 480) return;

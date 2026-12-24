@@ -24,8 +24,8 @@ if __name__=="__main__":
     for name,params in cases:
         if len(sys.argv)>1 and name not in sys.argv[1:]:
             continue
-        run("Review"+name, **{"count":1,"overlay":name=="Nominal",**params})
-        d=json.loads(Path("firmware/shopb/Review"+name+".json").read_text())
+        run("Wing"+name, **{"count":1,"overlay":name=="Nominal",**params})
+        d=json.loads(Path("firmware/shopb/Wing"+name+".json").read_text())
         ok=(d["final"]=="DONE" and d["reported"]==1 and len(d["delivery"])==1
             and all(ids==d["delivery"] and abs(angle)<5 for step,ids,angle in d["audit"] if step=="PROBE")
             and d["max_closed"]==1 and not d["contact"] and d["danger"]<1)

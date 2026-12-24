@@ -34,7 +34,7 @@ def run(key,tilt=12,off=60,fr=.4,yaw0=0,count=20,near=36,spacing=43,overlay=True
  for j,pt in enumerate(pts):M.geom('cube'+str(j)).rgba[:]=dict(green=[.3,.75,.11,1],orange=[1,.48,.09,1],blue=[.39,.65,.79,1],black=[.08,.09,.1,1])[pt[2]]
  rend=mj.Renderer(M,480,640)
  test=TripTest();test.program=P('firmware/test.exe').resolve();test.setUp();test.send(cmd='r4');test.trip_team='RED'
- lock=m.GreenLock();frames=[];history=[];audit=[];danger=0;contact=False;wheel=q[7]+q[8];odom=0;yaw=0;last=math.pi+radians(yaw0)
+ lock=m.GreenLock();frames=[];history=[];audit=[];danger=0;travel=[0.0]*n;contact=False;wheel=q[7]+q[8];odom=0;yaw=0;last=math.pi+radians(yaw0)
  font=ImageFont.truetype('C:/Windows/Fonts/msyhbd.ttc',15)
  checks=set();watch=ProgressWatch();final='TIMEOUT';reason='65 s';holds=[]
  for j in range(651):
@@ -57,6 +57,8 @@ def run(key,tilt=12,off=60,fr=.4,yaw0=0,count=20,near=36,spacing=43,overlay=True
    token=test.session;lock=m.GreenLock(checking=test.team.startswith('CHECK'))
   lock.delivery_view=test.camera_view
   obs=m.observe(frame,lock,'RED',j*100,operator.sub)
+  if obs[4]==m.OBSTRUCTED and 'blocked' not in checks:
+   Image.fromarray(rgb).save(out/f'{key}_blocked.png');checks.add('blocked')
   if j in (0,52,60,75,160,170,240,310) or test.camera_view=='DROP':
    Image.fromarray(rgb).save(out/f'{key}_raw{j}.png')
   # Detection overlays are diagnostic only. Control uses observe() above.
@@ -64,12 +66,17 @@ def run(key,tilt=12,off=60,fr=.4,yaw0=0,count=20,near=36,spacing=43,overlay=True
   if j in (0,50,65,75,135): Image.fromarray(rgb).save(out/f'{key}_{j}.png')
   total=round((q[7]+q[8]-wheel)*16.25);delta=total-odom;odom=total;a=math.atan2(R[1,0],R[0,0]);yaw+=math.remainder(a-last,2*math.pi);last=a
   test.send(obs=obs,ms=20,delta=delta,yaw=round(degrees(yaw)*10))
+  if test.gaze:lock.edge=test.gaze=='EDGE'
+  if test.gaze:lock.wing=-1 if test.gaze=='LEFT' else 1 if test.gaze=='RIGHT' else 0
   if test.gaze=='TRACK':lock.deep=lock.guide_view=lock.looking_up=False
   elif test.gaze:
    lock.set_gaze(test.gaze=='LOOK');lock.deep=test.gaze=='DEEP'
   loc=[(d.xpos[M.body('b'+str(i)).id]-d.xpos[1])@d.xmat[1].reshape(3,3)*1000 for i in range(n)]
   inside=[i for i,v in enumerate(loc) if abs(v[0])<58 and 0<v[1]<109+36*math.sqrt(max(0,1-(v[0]/58)**2))]
-  if n>=16:danger=max(danger,max(float(np.linalg.norm(d.xpos[M.body('b'+str(i)).id,:2]*1000-np.array(pts[i][:2]))) for i in range(12,16)))
+  for i,pt in enumerate(pts):
+   xy=d.xpos[M.body('b'+str(i)).id,:2]*1000
+   travel[i]=max(travel[i],math.hypot(xy[0]-pt[0],xy[1]-pt[1]))
+   if pt[2]=='blue':danger=max(danger,travel[i])
   if test.step in ('SEAT','PROBE','FIND_ZONE','ESCORT','RELEASE','VERIFY','DONE'):audit.append([test.step,inside,round(degrees(q[11]),1)])
   history.append([j/10,test.step,test.v,test.w,test.actual_pitch,test.actual_claw,round(deg,1),round(degrees(q[11]),1),*obs,round(q[0]*1000),round(q[1]*1000),round(degrees(yaw),1),test.delivered,int(test.hold_recheck),test.hold_reason])
   if len(history)<2 or history[-1][1]!=history[-2][1]:print(key,history[-1],flush=True)
@@ -85,6 +92,7 @@ def run(key,tilt=12,off=60,fr=.4,yaw0=0,count=20,near=36,spacing=43,overlay=True
    if k:
     total=round((q[7]+q[8]-wheel)*16.25)
     test.send(ms=20,delta=total-odom)
+    if test.gaze in ('LEFT','RIGHT'):lock.wing=-1 if test.gaze=='LEFT' else 1
     odom=total
    goal=radians(max(0,min(106,(1800-test.actual_claw)*106/560)))
    for tick in range(20):
@@ -104,7 +112,7 @@ def run(key,tilt=12,off=60,fr=.4,yaw0=0,count=20,near=36,spacing=43,overlay=True
  for i in range(min(8,n)):
   b=M.body('b'+str(i)).id;c=d.xpos[b]*1000;w=np.abs(d.xmat[b].reshape(3,3)).sum(1)*20
   if abs(c[2]-20)<2 and c[1]-w[1]>30 and c[1]+w[1]<300 and c[0]-w[0]>-150 and c[0]+w[0]<140:delivery.append(i)
- (out/f'{key}.json').write_text(json.dumps(dict(key=key,spacing=spacing,reported=test.delivered,first_center_mm=(d.xpos[M.body('b0').id]*1000).round(2).tolist(),off=off,tilt=tilt,near=near,count=count,fr=fr,yaw0=yaw0,audit=audit,max_probe_angle=max([abs(angle) for step,ids,angle in audit if step=="PROBE"]+[0]),max_closed=max([len(ids) for step,ids,angle in audit if angle<5 and step in ('SEAT','PROBE','FIND_ZONE','ESCORT')]+[0]),danger=round(danger,1),contact=contact,delivery=delivery,final=final,last_step=test.step,reason=reason,holds=holds,t=j/10)))
+ (out/f'{key}.json').write_text(json.dumps(dict(key=key,spacing=spacing,reported=test.delivered,first_center_mm=(d.xpos[M.body('b0').id]*1000).round(2).tolist(),off=off,tilt=tilt,near=near,count=count,fr=fr,yaw0=yaw0,audit=audit,max_probe_angle=max([abs(angle) for step,ids,angle in audit if step=="PROBE"]+[0]),max_closed=max([len(ids) for step,ids,angle in audit if angle<5 and step in ('SEAT','PROBE','FIND_ZONE','ESCORT')]+[0]),peak_mm=[round(v,2) for v in travel],danger=round(danger,3),contact=contact,delivery=delivery,final=final,last_step=test.step,reason=reason,holds=holds,t=j/10)))
  test.send(cmd='0',ms=20)
  assert (test.v,test.w)==(0,0)
  rend.close();test.doCleanups()

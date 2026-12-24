@@ -42,7 +42,10 @@ typedef struct {
     int32_t session, seq;
     uint32_t count, last_cmd_ms, link_lost_ms, last_motion_ms, delivered_cnt;
     int link_paused;
-    int wheel_faults, healthy_ticks, search_warnings, row_tried;
+    int wheel_faults, healthy_ticks, search_warnings, row_tried, row_attempts, guard_retries, guard_escape;
+#ifdef SHOPB_CORNER_BENCH
+    int corner_tried;
+#endif
     uint32_t retries, claw_jams;
     int search_dir, low_scan, dipped, nudged, cluster_breaks, pair_attempts, local_relooks;
     int32_t nudge_yaw_tdeg;
@@ -61,13 +64,16 @@ typedef struct {
     low_scan_action_t scan;
     enum { CLUSTER_TRACK, CLUSTER_PUSH } cluster_phase;
     int cluster_lost;
+#ifdef SHOPB_CORNER_BENCH
+    int corner_phase, corner_mm;
+#endif
     uint32_t cluster_phase_ms, cluster_lost_ms;
 } mission_search_t;
 
 typedef struct {
     approach_action_t approach;
     int lost, separated, check_phase, probe_weak;
-    int row_phase, row_side, row_shift;
+    int row_phase, row_side, row_shift, row_stop, row_seen, row_yaw;
     int32_t row_heading;
     enum { PAIR_BACK, PAIR_TURN, PAIR_PUSH } pair_phase;
     int32_t ref_dx, ref_dy, ref_pixels;

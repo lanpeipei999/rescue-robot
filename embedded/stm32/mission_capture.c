@@ -61,7 +61,7 @@ static int confirm_multi(const mission_vision_t *v, int new_frame)
 #ifdef SHOPB_ROW_BENCH
 /* One diagonal shift, short wing push, back off and reacquire.
  * These distances must be calibrated before enabling on hardware. */
-static void flank_row(const mission_vision_t *v, uint32_t age)
+static void flank_row(const mission_vision_t *v, int new_frame, uint32_t age)
 {
     mission_capture_t *c = &stage.capture;
     int32_t outbound = c->row_heading + c->row_side * 450;
@@ -84,9 +84,27 @@ static void flank_row(const mission_vision_t *v, uint32_t age)
         break;
     case 3:
         if (!chassis_turn_to_yaw(c->row_heading)) return;
+        servo_set_gimbal_target(GIMBAL_LOOK_NEAR_US);
+        k230_send_cmd(c->row_side < 0 ? "LEFT" : "RIGHT", trip.session);
+        c->row_yaw = c->row_heading;
         break;
     case 4:
-        if (mm < 610 - c->row_shift * 71 / 100) { chassis_drive_heading(46, c->row_heading); return; }
+        /* The last visible bottom edge precedes contact. Finish by encoder. */
+        if (new_frame && servo_get_gimbal_us() == GIMBAL_LOOK_NEAR_US &&
+            v->flags == MV_WING && v->dy > 75 && v->dx*c->row_side > 0 &&
+            (!c->row_seen || magnitude(mm + v->dy + 235 - c->row_stop) < 42)) {
+            int error = v->dx - c->row_side*41;
+            c->row_stop = mm + v->dy + 235;
+            c->row_seen = 1;
+            c->row_yaw = c->row_heading - clamp_i32(error*2, -45, 45);
+        } else if (new_frame && c->row_stop-mm > 365) {
+            c->row_seen = 0;
+        }
+        if (!c->row_seen) {
+            chassis_stop();
+            return;
+        }
+        if (mm < c->row_stop) { chassis_drive_heading(46,c->row_yaw); return; }
         break;
     case 5:
         if (mm > -315) { chassis_drive_heading(-45, c->row_heading); return; }
@@ -108,7 +126,7 @@ void approach(const mission_vision_t *v, int new_frame, uint32_t age)
     approach_result_t result;
 #ifdef SHOPB_ROW_BENCH
     if (stage.capture.row_phase) {
-        flank_row(v, age);
+        flank_row(v, new_frame, age);
         return;
     }
 #endif
@@ -315,7 +333,8 @@ void probe(const mission_vision_t *v, int new_frame, uint32_t age)
     int strict = inspect_seated(v);
     int i;
 #ifdef SHOPB_DEEP_BENCH
-    moving = chassis_get_odom_mm() < 16;
+    /* Near the lower edge leave room for the braking distance. */
+    moving = chassis_get_odom_mm() < ((stage.capture.ref_dy > 20 || stage.capture.ref_pixels >= 17500) ? 9 : 16);
 #endif
     if (age > 2500U) {
         recheck_jam("probe timeout");

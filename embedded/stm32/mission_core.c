@@ -364,6 +364,52 @@ static void step_auto_mission(void)
         recover(opponent || (v->flags & MV_HAZARD));
         return;
     }
+#if defined(SHOPB_ROW_BENCH) && defined(SHOPB_CORNER_BENCH)
+    /* A corner hint never permits forward motion while cyan is visible
+       inside the corridor. Turn away, then require fresh clearance. */
+    if (v->flags == MV_HAZARD && v->dx && g_app.mstep == MS_SEARCH_GREEN &&
+        !trip.corner_tried && g_app.team != TEAM_UNSET && imu_get_state()->online &&
+        servo_get_claw_us() == CLAW_OPEN_US && servo_get_gimbal_us() == GIMBAL_HOME_US &&
+        now - v->rx_tick_ms < PUSH_FRAME_MS && new_frame) {
+        chassis_stop();
+        trip.corner_tried = 1;
+        k230_send_cmd("EDGE", trip.session);
+        enter_step(MS_BREAK_CLUSTER);
+        stage.search.corner_phase = 1;
+        stage.search.corner_mm = v->dy - 8;
+        g_app.hold_yaw_tdeg = imu_get_yaw_tdeg() - v->dx * 195;
+        return;
+    }
+    if (g_app.mstep == MS_BREAK_CLUSTER && stage.search.corner_phase && !opponent) {
+        int phase = stage.search.corner_phase;
+        if (age > 9000U || !imu_get_state()->online ||
+            servo_get_claw_us() != CLAW_OPEN_US || now - v->rx_tick_ms >= PUSH_FRAME_MS) {
+            hold_capture("corner interrupted");
+        } else if (phase == 1) {
+            if (chassis_turn_to_yaw(g_app.hold_yaw_tdeg)) {
+                chassis_stop();
+                chassis_zero_odom();
+                stage.search.corner_phase = 2;
+            }
+        } else if (phase == 2) {
+            if (!new_frame) return;
+            if (v->flags & MV_HAZARD) { start_search(); return; }
+            stage.search.corner_phase = 3;
+        } else if (phase == 3) {
+            if ((v->flags & MV_HAZARD) || chassis_get_odom_mm() >= stage.search.corner_mm) {
+                chassis_stop();
+                chassis_zero_odom();
+                stage.search.corner_phase = 4;
+            } else chassis_drive_heading(32, g_app.hold_yaw_tdeg);
+        } else if (chassis_get_odom_mm() > -260) {
+            chassis_drive_heading(-32, g_app.hold_yaw_tdeg);
+        } else {
+            chassis_stop();
+            start_search();
+        }
+        return;
+    }
+#endif
     if (v->flags & MV_HAZARD) {
         if (g_app.mstep == MS_HOLD) chassis_stop();
         else if (bay_travel()) hold_capture("hazard at bay");
@@ -374,6 +420,25 @@ static void step_auto_mission(void)
             else chassis_set_vw(0, trip.search_dir * SCAN_RPM);
         }
         else relocate("hazard ahead");
+        return;
+    }
+    if (v->flags == MV_OBSTRUCTED &&
+        (g_app.mstep == MS_ALIGN_APPROACH || g_app.mstep == MS_VERIFY_SEAT || g_app.mstep == MS_PROBE)) {
+        chassis_stop();
+        step_ctx.evidence = 0;
+        if (g_app.mstep == MS_VERIFY_SEAT && age < 1000U) return;
+        if (!new_frame || ++step_ctx.misses < 2U) return;
+        servo_set_claw_target(CLAW_OPEN_US);
+#ifndef SHOPB_ROW_BENCH
+        hold_capture("guard clearance unverified");
+#else
+        if (++trip.guard_retries > 3) { hold_capture("guard repeatedly blocked"); return; }
+        trip.guard_escape = 1;
+        g_app.hold_yaw_tdeg = imu_get_yaw_tdeg() - 90 * (v->dx ? v->dx : trip.search_dir);
+        enter_step(MS_RETRY_BACKOFF);
+        chassis_zero_odom();
+        k230_send_cmd("TRACK", trip.session);
+#endif
         return;
     }
     if (g_app.mstep == MS_CHECK_MOUTH) {

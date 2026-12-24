@@ -214,6 +214,19 @@ static void test_shopb_views(void)
 #else
     assert(m->ok_cnt == 1);
 #endif
+    k230_begin_mission(28);
+    frame("M,28,0,1,35,100,400,524289,0");
+    frame("M,28,0,1,35,406,400,524288,0");
+    frame("M,28,0,1,2,0,0,1048576,0");
+    assert(!m->ok_cnt);
+    frame("M,28,0,1,-45,335,9698,524288,0");
+    assert(m->ok_cnt == 1 && m->flags == MV_WING);
+    frame("M,28,1,1,-1,0,0,1048576,0");
+    assert(m->ok_cnt == 2 && m->flags == MV_OBSTRUCTED);
+    frame("M,28,2,0,1,399,0,16384,0");
+    assert(m->ok_cnt == 2);
+    frame("M,28,2,0,-1,250,0,16384,0");
+    assert(m->ok_cnt == 3 && m->flags == MV_HAZARD);
 }
 
 int main(void)

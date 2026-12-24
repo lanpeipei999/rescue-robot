@@ -65,6 +65,33 @@ class Field:
         return (33, 28, 22) if self.divider else (180, 180, 180)
 
 
+class ShopBFrameTest(unittest.TestCase):
+    def frame(self, key):
+        return ReplayFrame(Path(__file__).parent / ("fixtures/shopb_"+key+".png"))
+
+    def test_inward_edge_and_corner_veto(self):
+        obs = m.wing_observation(self.frame("wing"), "RED", -1)
+        self.assertEqual(obs[4], m.WING)
+        self.assertLess(abs(obs[1]+41), 4)
+        self.assertLess(abs(obs[2]-156), 6)
+        frame = self.frame("corner")
+        self.assertEqual(m.corner_hint(frame)[0], -1)
+        self.assertEqual(m.observe(frame, m.GreenLock(), "RED", 0, operator.sub)[4], m.HAZARD)
+
+    def test_raised_guard_clearance(self):
+        for name, expected in (("blocked",1), ("clear",0)):
+            frame = self.frame(name)
+            blobs = m.green_blobs(frame)[0]
+            target = max(blobs, key=lambda b:b.pixels())
+            self.assertEqual(m.guard_blocker(frame,target,blobs), expected)
+
+    def test_closed_guard_and_rotated_cube(self):
+        self.assertFalse(m.guard_down(self.frame("tipped")))
+        for name in ("down", "diagonal"):
+            self.assertEqual(m.deep_inspection(self.frame(name), "RED")[4],
+                             m.TARGET | m.SEATED | m.DEEP)
+
+
 class DistantGreenTest(unittest.TestCase):
     def test_shopb_vision_source(self):
         self.assertEqual(Path(m.__file__).resolve(), (FIRMWARE.parent/"k230/k230_green_mission.py").resolve())
@@ -929,7 +956,7 @@ class TripTest(unittest.TestCase):
                 self.assertEqual(token, self.session)
                 self.camera_view = self.bay_command = command
                 return self.step
-            if command in ("LOOK", "GUIDE", "DEEP", "TRACK"):
+            if command in ("LOOK", "GUIDE", "DEEP", "LEFT", "RIGHT", "EDGE", "TRACK"):
                 self.assertEqual(token, self.session)
                 self.gaze = command
                 return self.step

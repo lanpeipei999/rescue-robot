@@ -24,6 +24,7 @@ void start_search(void)
 void begin_recovery(mission_step_t step, const char *reason)
 {
     int near = stage_kind == STAGE_CAPTURE && stage.capture.approach.near;
+    trip.guard_escape = 0;
     chassis_stop();
     dbg_puts(step == MS_UNSTICK ? "[UNSTICK] " : "[RELOCATE] ");
     dbg_puts(reason);
@@ -187,6 +188,13 @@ void retry_backoff(uint32_t age)
 {
     if (age > 5000U) relocate("retry backoff timeout");
     else if (age < 500U || servo_get_claw_us() != CLAW_OPEN_US) chassis_stop();
+    else if (trip.guard_escape && chassis_get_odom_mm() <= -100) {
+        if (chassis_turn_to_yaw(g_app.hold_yaw_tdeg)) {
+            trip.guard_escape = 0;
+            trip.low_scan = 0;
+            start_search();
+        }
+    }
     else if (chassis_get_odom_mm() <= -RETRY_BACKOFF_MM) search_from_pitch(trip.low_scan ? CLUSTER_SCAN_PITCH_US : LOOK_MID_US);
     else chassis_set_vw(-CREEP_RPM, 0);
 }
@@ -214,15 +222,16 @@ void search_green(const mission_vision_t *v, int new_frame, uint32_t age)
         enter_step(MS_ALIGN_APPROACH);
         approach_start(&stage.capture.approach);
 #ifdef SHOPB_ROW_BENCH
-        if ((v->flags & MV_ROW_END) && !trip.row_tried && g_app.team != TEAM_UNSET &&
+        if ((v->flags & MV_ROW_END) && trip.row_attempts < 3 && g_app.team != TEAM_UNSET &&
             servo_get_gimbal_us() == GIMBAL_HOME_US && imu_get_state()->online) {
+            trip.row_attempts++;
             trip.row_tried = 1;
             stage.capture.row_phase = 1;
             stage.capture.row_side = v->dx > 0 ? -1 : 1;
             stage.capture.row_heading = imu_get_yaw_tdeg();
             /* dx at 12 deg corresponds to about 0.83 mm/px here.
              * 45 degree diagonal to place the short wing against the end. */
-            stage.capture.row_shift = (magnitude(v->dx) * 83 / 100 + (magnitude(v->dx) > 40 ? 48 : 43)) * 141 / 100;
+            stage.capture.row_shift = (magnitude(v->dx) * 83 / 100 + 47) * 141 / 100;
             chassis_zero_odom();
         }
 #endif
