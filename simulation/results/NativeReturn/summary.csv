@@ -1,0 +1,109 @@
+﻿case,grid,offset_mm,yaw_deg,friction,break_s,approach_s,probe_s,final,time_s,delivery,max_closed,cyan_margin_mm,contact,opponent,violation,pass,reason
+Native0_-60_-10_36,0,-60,-10,0.36,0.3,14.7,,TIMEOUT,65.0,[],0,547.51,False,False,,False,65 s
+Native0_-60_-10_40,0,-60,-10,0.4,0.3,26.8,32.7,HOLD,41.5,[],1,677.04,False,False,,False,guard contents uncertain
+Native0_-60_-10_44,0,-60,-10,0.44,0.3,48.2,54.3,HOLD,62.3,[],1,671.03,False,False,,False,guard contents uncertain
+Native0_-60_0_36,0,-60,0,0.36,0.3,16.3,31.5,TIMEOUT,65.0,[],1,471.8,False,False,,False,65 s
+Native0_-60_0_40,0,-60,0,0.4,0.3,18.8,,TIMEOUT,65.0,[],1,264.7,False,False,,False,65 s
+Native0_-60_0_44,0,-60,0,0.44,0.3,14.4,22.5,TIMEOUT,65.0,[],1,475.2,False,False,,False,65 s
+Native0_-60_10_36,0,-60,10,0.36,0.3,,,TIMEOUT,65.0,[],0,669.14,False,False,,False,65 s
+Native0_-60_10_40,0,-60,10,0.4,0.3,,,TIMEOUT,65.0,[],0,512.89,False,False,,False,65 s
+Native0_-60_10_44,0,-60,10,0.44,0.3,24.5,,HOLD,58.2,[],1,627.46,False,False,,False,mixed guard repeatedly
+Native0_0_-10_36,0,0,-10,0.36,0.3,,,TIMEOUT,65.0,[],0,679.71,False,False,,False,65 s
+Native0_0_-10_40,0,0,-10,0.4,0.3,,,TIMEOUT,65.0,[],0,458.12,False,False,,False,65 s
+Native0_0_-10_44,0,0,-10,0.44,0.3,,,TIMEOUT,65.0,[],0,556.4,False,False,,False,65 s
+Native0_0_0_36,0,0,0,0.36,0.3,,,TIMEOUT,65.0,[],0,0.0,False,False,,False,65 s
+Native0_0_0_40,0,0,0,0.4,0.3,30.0,36.4,HOLD,44.2,[],1,632.73,False,False,,False,"bay not visible, clear and aligned"
+Native0_0_0_44,0,0,0,0.44,0.3,42.2,48.6,HOLD,59.2,[],1,806.85,False,False,,False,"bay not visible, clear and aligned"
+Native0_0_10_36,0,0,10,0.36,0.3,,,TIMEOUT,65.0,[],0,464.74,False,False,,False,65 s
+Native0_0_10_40,0,0,10,0.4,0.3,16.7,,TIMEOUT,65.0,[],0,465.21,False,False,,False,65 s
+Native0_0_10_44,0,0,10,0.44,0.3,25.3,31.2,HOLD,59.9,[],1,468.31,False,False,,False,guard contents uncertain
+Native0_60_-10_36,0,60,-10,0.36,0.3,17.4,23.6,HOLD,61.9,[],1,499.87,False,False,,False,guard contents uncertain
+Native0_60_-10_40,0,60,-10,0.4,0.3,,,TIMEOUT,65.0,[],0,381.51,False,False,,False,65 s
+Native0_60_-10_44,0,60,-10,0.44,0.3,20.1,,HOLD,54.0,[],0,772.06,False,False,,False,mixed guard repeatedly
+Native0_60_0_36,0,60,0,0.36,0.3,,,TIMEOUT,65.0,[],0,409.95,False,False,,False,65 s
+Native0_60_0_40,0,60,0,0.4,0.3,,,TIMEOUT,65.0,[],0,440.78,False,False,,False,65 s
+Native0_60_0_44,0,60,0,0.44,0.3,16.4,,HOLD,52.3,[],1,710.3,False,False,,False,mixed guard repeatedly
+Native0_60_10_36,0,60,10,0.36,0.3,9.8,,TIMEOUT,65.0,[],0,674.97,False,False,,False,65 s
+Native0_60_10_40,0,60,10,0.4,0.3,48.8,,TIMEOUT,65.0,[],0,780.98,False,False,,False,65 s
+Native0_60_10_44,0,60,10,0.44,0.3,16.0,22.0,TIMEOUT,65.0,[],1,668.26,False,False,,False,65 s
+Native1_-60_-10_36,1,-60,-10,0.36,0.3,,,TIMEOUT,65.0,[],0,951.8,False,False,,False,65 s
+Native1_-60_-10_40,1,-60,-10,0.4,0.3,,,TIMEOUT,65.0,[],0,867.87,False,False,,False,65 s
+Native1_-60_-10_44,1,-60,-10,0.44,0.3,,,TIMEOUT,65.0,[],0,967.48,False,False,,False,65 s
+Native1_-60_0_36,1,-60,0,0.36,0.3,,,TIMEOUT,65.0,[],0,971.94,False,False,,False,65 s
+Native1_-60_0_40,1,-60,0,0.4,0.3,,,TIMEOUT,65.0,[],0,950.07,False,False,,False,65 s
+Native1_-60_0_44,1,-60,0,0.44,0.3,,,TIMEOUT,65.0,[],0,928.51,False,False,,False,65 s
+Native1_-60_10_36,1,-60,10,0.36,0.3,,,TIMEOUT,65.0,[],0,798.32,False,False,,False,65 s
+Native1_-60_10_40,1,-60,10,0.4,0.3,,,TIMEOUT,65.0,[],0,767.71,False,False,,False,65 s
+Native1_-60_10_44,1,-60,10,0.44,0.3,,,TIMEOUT,65.0,[],0,827.23,False,False,,False,65 s
+Native1_0_-10_36,1,0,-10,0.36,0.3,45.8,52.1,HOLD,61.8,[],1,690.31,False,False,,False,bay unseen after full sweep
+Native1_0_-10_40,1,0,-10,0.4,0.3,,,TIMEOUT,65.0,[],0,817.69,False,False,,False,65 s
+Native1_0_-10_44,1,0,-10,0.44,0.3,51.8,,TIMEOUT,65.0,[],0,714.59,False,False,,False,65 s
+Native1_0_0_36,1,0,0,0.36,0.3,,,TIMEOUT,65.0,[],0,506.81,False,False,,False,65 s
+Native1_0_0_40,1,0,0,0.4,0.3,56.0,,TIMEOUT,65.0,[],0,664.3,False,False,,False,65 s
+Native1_0_0_44,1,0,0,0.44,0.3,19.2,,TIMEOUT,65.0,[],0,359.32,False,False,,False,65 s
+Native1_0_10_36,1,0,10,0.36,0.3,,,TIMEOUT,65.0,[],0,892.89,False,False,,False,65 s
+Native1_0_10_40,1,0,10,0.4,0.3,60.3,,TIMEOUT,65.0,[],0,821.01,False,False,,False,65 s
+Native1_0_10_44,1,0,10,0.44,0.3,,,TIMEOUT,65.0,[],0,645.97,False,False,,False,65 s
+Native1_60_-10_36,1,60,-10,0.36,0.3,27.9,,HOLD,62.3,[],0,428.15,False,True,,False,repeated opponent warning during search
+Native1_60_-10_40,1,60,-10,0.4,0.3,14.7,,TIMEOUT,65.0,[],0,427.13,False,False,,False,65 s
+Native1_60_-10_44,1,60,-10,0.44,0.3,28.5,36.5,HOLD,43.8,[],1,581.78,False,False,,False,guard contents uncertain
+Native1_60_0_36,1,60,0,0.36,0.3,,,TIMEOUT,65.0,[],0,500.77,False,False,,False,65 s
+Native1_60_0_40,1,60,0,0.4,0.3,,,TIMEOUT,65.0,[],0,913.74,False,False,,False,65 s
+Native1_60_0_44,1,60,0,0.44,0.3,,,TIMEOUT,65.0,[],0,820.38,False,False,,False,65 s
+Native1_60_10_36,1,60,10,0.36,0.3,18.6,,TIMEOUT,65.0,[],0,713.56,False,False,,False,65 s
+Native1_60_10_40,1,60,10,0.4,0.3,23.1,29.9,TIMEOUT,65.0,[],1,671.63,False,False,,False,65 s
+Native1_60_10_44,1,60,10,0.44,0.3,9.3,49.8,TIMEOUT,65.0,[],1,655.86,False,False,,False,65 s
+Native2_-60_-10_36,2,-60,-10,0.36,0.3,52.5,,TIMEOUT,65.0,[],0,485.9,False,False,,False,65 s
+Native2_-60_-10_40,2,-60,-10,0.4,0.3,,,TIMEOUT,65.0,[],0,347.0,False,False,,False,65 s
+Native2_-60_-10_44,2,-60,-10,0.44,0.3,50.2,62.9,TIMEOUT,65.0,[],1,677.28,False,False,,False,65 s
+Native2_-60_0_36,2,-60,0,0.36,0.3,,,TIMEOUT,65.0,[],0,481.1,False,False,,False,65 s
+Native2_-60_0_40,2,-60,0,0.4,0.3,13.8,39.3,HOLD,47.6,[],1,341.08,False,False,,False,"bay not visible, clear and aligned"
+Native2_-60_0_44,2,-60,0,0.44,0.3,13.8,20.1,HOLD,43.5,[],1,504.67,False,False,,False,guard contents uncertain
+Native2_-60_10_36,2,-60,10,0.36,0.3,,,TIMEOUT,65.0,[],0,496.27,False,False,,False,65 s
+Native2_-60_10_40,2,-60,10,0.4,0.3,,,TIMEOUT,65.0,[],0,483.57,False,False,,False,65 s
+Native2_-60_10_44,2,-60,10,0.44,0.3,24.5,40.3,TIMEOUT,65.0,[],1,623.79,False,False,,False,65 s
+Native2_0_-10_36,2,0,-10,0.36,0.3,49.6,55.7,HOLD,63.3,[],1,437.91,False,False,,False,guard contents uncertain
+Native2_0_-10_40,2,0,-10,0.4,0.3,23.8,30.1,HOLD,61.9,[],1,534.91,False,False,,False,bay release unconfirmed
+Native2_0_-10_44,2,0,-10,0.44,0.3,36.1,42.4,HOLD,53.5,[],1,626.48,False,False,,False,"bay not visible, clear and aligned"
+Native2_0_0_36,2,0,0,0.36,0.3,24.6,30.5,TIMEOUT,65.0,[],1,419.27,False,False,,False,65 s
+Native2_0_0_40,2,0,0,0.4,0.3,19.1,25.4,HOLD,29.5,[],1,582.58,False,False,,False,guard contents uncertain
+Native2_0_0_44,2,0,0,0.44,0.3,42.6,,HOLD,46.5,[],0,776.44,False,False,,False,pair view lost
+Native2_0_10_36,2,0,10,0.36,0.3,25.5,31.1,DONE,59.4,[5],1,633.7,False,False,,True,
+Native2_0_10_40,2,0,10,0.4,0.3,,,TIMEOUT,65.0,[],0,483.85,False,False,,False,65 s
+Native2_0_10_44,2,0,10,0.44,0.3,25.2,30.9,TIMEOUT,65.0,[],1,449.07,False,False,,False,65 s
+Native2_60_-10_36,2,60,-10,0.36,0.3,17.4,23.7,HOLD,32.4,[],1,502.21,False,False,,False,guard contents uncertain
+Native2_60_-10_40,2,60,-10,0.4,0.3,50.1,58.5,TIMEOUT,65.0,[],1,357.37,False,False,,False,65 s
+Native2_60_-10_44,2,60,-10,0.44,0.3,30.7,37.1,HOLD,41.0,[],1,588.22,False,False,,False,guard contents uncertain
+Native2_60_0_36,2,60,0,0.36,0.3,,,TIMEOUT,65.0,[],0,404.1,False,False,,False,65 s
+Native2_60_0_40,2,60,0,0.4,0.3,,,TIMEOUT,65.0,[],0,426.14,False,False,,False,65 s
+Native2_60_0_44,2,60,0,0.44,0.3,22.7,,TIMEOUT,65.0,[],0,486.72,False,False,,False,65 s
+Native2_60_10_36,2,60,10,0.36,0.3,,,TIMEOUT,65.0,[],0,470.61,False,False,,False,65 s
+Native2_60_10_40,2,60,10,0.4,0.3,36.0,,TIMEOUT,65.0,[],0,550.12,False,False,,False,65 s
+Native2_60_10_44,2,60,10,0.44,0.3,48.1,,TIMEOUT,65.0,[],0,473.06,False,False,,False,65 s
+Native3_-60_-10_36,3,-60,-10,0.36,0.3,,,TIMEOUT,65.0,[],0,951.8,False,False,,False,65 s
+Native3_-60_-10_40,3,-60,-10,0.4,0.3,,,TIMEOUT,65.0,[],0,867.64,False,False,,False,65 s
+Native3_-60_-10_44,3,-60,-10,0.44,0.3,,,TIMEOUT,65.0,[],0,967.48,False,False,,False,65 s
+Native3_-60_0_36,3,-60,0,0.36,0.3,,,TIMEOUT,65.0,[],0,972.01,False,False,,False,65 s
+Native3_-60_0_40,3,-60,0,0.4,0.3,,,TIMEOUT,65.0,[],0,949.7,False,False,,False,65 s
+Native3_-60_0_44,3,-60,0,0.44,0.3,,,TIMEOUT,65.0,[],0,943.41,False,False,,False,65 s
+Native3_-60_10_36,3,-60,10,0.36,0.3,,,TIMEOUT,65.0,[],0,646.33,False,False,,False,65 s
+Native3_-60_10_40,3,-60,10,0.4,0.3,,,TIMEOUT,65.0,[],0,904.67,False,False,,False,65 s
+Native3_-60_10_44,3,-60,10,0.44,0.3,,,TIMEOUT,65.0,[],0,849.29,False,False,,False,65 s
+Native3_0_-10_36,3,0,-10,0.36,0.3,,,TIMEOUT,65.0,[],0,623.71,False,False,,False,65 s
+Native3_0_-10_40,3,0,-10,0.4,0.3,,,TIMEOUT,65.0,[],0,560.15,False,False,,False,65 s
+Native3_0_-10_44,3,0,-10,0.44,0.3,43.5,49.7,HOLD,59.1,[],1,644.1,False,False,,False,"bay not visible, clear and aligned"
+Native3_0_0_36,3,0,0,0.36,0.3,34.4,,TIMEOUT,65.0,[],0,592.28,False,False,,False,65 s
+Native3_0_0_40,3,0,0,0.4,0.3,34.6,,TIMEOUT,65.0,[],0,620.62,False,False,,False,65 s
+Native3_0_0_44,3,0,0,0.44,0.3,49.3,,TIMEOUT,65.0,[],0,646.26,False,False,,False,65 s
+Native3_0_10_36,3,0,10,0.36,0.3,,,TIMEOUT,65.0,[],0,892.89,False,False,,False,65 s
+Native3_0_10_40,3,0,10,0.4,0.3,15.0,,TIMEOUT,65.0,[],0,794.98,False,False,,False,65 s
+Native3_0_10_44,3,0,10,0.44,0.3,52.6,,TIMEOUT,65.0,[],0,853.73,False,False,,False,65 s
+Native3_60_-10_36,3,60,-10,0.36,0.3,27.9,,TIMEOUT,65.0,[],0,462.0,False,False,,False,65 s
+Native3_60_-10_40,3,60,-10,0.4,0.3,22.1,,TIMEOUT,65.0,[],0,540.62,False,False,,False,65 s
+Native3_60_-10_44,3,60,-10,0.44,0.3,,,TIMEOUT,65.0,[],0,473.34,False,False,,False,65 s
+Native3_60_0_36,3,60,0,0.36,0.3,,,TIMEOUT,65.0,[],0,497.75,False,False,,False,65 s
+Native3_60_0_40,3,60,0,0.4,0.3,,,TIMEOUT,65.0,[],0,450.38,False,False,,False,65 s
+Native3_60_0_44,3,60,0,0.44,0.3,,,TIMEOUT,65.0,[],0,780.87,False,False,,False,65 s
+Native3_60_10_36,3,60,10,0.36,0.3,14.8,,TIMEOUT,65.0,[],2,619.73,False,False,,False,65 s
+Native3_60_10_40,3,60,10,0.4,0.3,15.4,,TIMEOUT,65.0,[],0,570.85,False,False,,False,65 s
+Native3_60_10_44,3,60,10,0.44,0.3,18.3,,TIMEOUT,65.0,[],0,621.15,False,False,,False,65 s

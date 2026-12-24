@@ -120,10 +120,55 @@ static void advance_servos(int stall_claw)
     assert(TIM9->CCR1 == servo_get_gimbal_us() && TIM9->CCR2 == servo_get_claw_us());
 }
 
-int main(void)
+static void check_navigation(void)
+{
+    mission_vision_t v;
+    memset(&v, 0, sizeof v);
+    imu.online = 1;
+    assert(nav_sine(0) == 0 && nav_sine(90) == 1024 && nav_sine(-450) == -1024);
+    assert(nav_sine(210) == -512 && nav_sine(540) == 0);
+    chassis.odom_mm = 20;
+    integrate_travel();
+    assert(trip.x_q10 == 0 && trip.y_q10 == 20 * 1024);
+    trip.previous_mm = 20;
+    yaw = 900;
+    chassis.odom_mm = 11;
+    integrate_travel();
+    assert(trip.x_q10 == -9 * 1024 && trip.y_q10 == 20 * 1024);
+    trip.scattered = 1;
+    scan_turn(-22, 100);
+    scan_turn(-22, 699);
+    assert(turn == -30 && !stage.delivery.escape);
+    scan_turn(-22, 700);
+    assert(stage.delivery.escape && !turn && !linear);
+    v.rx_tick_ms = 720;
+    assert(coarse_return(&v, 720) && linear == -30 && !turn);
+    chassis.odom_mm = -70;
+    assert(coarse_return(&v, 740) && !stage.delivery.escape && !linear);
+    stage.delivery.homing = 1;
+    trip.x_q10 = BAY_LAUNCH_X_MM * 1024;
+    trip.y_q10 = (BAY_LAUNCH_Y_MM - 1200) * 1024;
+    yaw = 0;
+    assert(coarse_return(&v, 760) && linear > 0);
+    trip.y_q10 += 250 * 1024;
+    assert(!coarse_return(&v, 780) && !stage.delivery.homing);
+    stage.delivery.homing = 1;
+    trip.y_q10 -= 250 * 1024;
+    v.flags = MV_ZONE;
+    assert(!coarse_return(&v, 800) && !stage.delivery.homing);
+    chassis.odom_mm = 100;
+    integrate_travel();
+    assert(trip.nav_lost);
+}
+
+int main(int argc, char **argv)
 {
     int ms, delta, yaw_input, stall_claw;
     char command[64], packet[128];
+    if (argc == 2 && !strcmp(argv[1], "--check-navigation")) {
+        check_navigation();
+        return 0;
+    }
     servo_init();
     assert(TIM9->CCR2 == CLAW_OPEN_US && g_servo.claw_tgt == CLAW_OPEN_US);
     mission_init();

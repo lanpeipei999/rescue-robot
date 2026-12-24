@@ -27,7 +27,7 @@ typedef struct {
 
 typedef struct {
     uint32_t pitch_us, empty_since_ms, wait_since_ms, cluster_frames;
-    int waiting;
+    int waiting, quick_scan;
 } low_scan_action_t;
 
 typedef enum {

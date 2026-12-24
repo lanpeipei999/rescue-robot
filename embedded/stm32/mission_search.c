@@ -7,6 +7,7 @@ static void search_from_pitch(uint32_t pitch_us)
         trip.dipped = trip.pair_attempts = trip.cluster_breaks = trip.local_relooks = 0;
     enter_step(MS_SEARCH_GREEN);
     low_scan_start(&stage.search.scan, pitch_us);
+    stage.search.scan.quick_scan = trip.scattered;
     renew_session();
 }
 
@@ -37,7 +38,7 @@ void begin_recovery(mission_step_t step, const char *reason)
     trip.claw_jams = 0U;
     if (near) k230_send_cmd("LOOK", trip.session);
     servo_set_claw_target(CLAW_OPEN_US);
-    servo_set_gimbal_target(CLUSTER_SCAN_PITCH_US);
+    servo_set_gimbal_target(trip.scattered ? GIMBAL_HOME_US : CLUSTER_SCAN_PITCH_US);
     chassis_zero_odom();
     stage.recover.phase = BACK_UP;
     stage.recover.phase_ms = hal_millis();
@@ -71,6 +72,11 @@ void recover(int opponent)
         }
         if (age < (unstick ? 500U : 700U) || opponent) {
             chassis_set_vw(0, PIVOT_MAX_RPM);
+            return;
+        }
+        if (trip.scattered) {
+            trip.low_scan = 0;
+            start_search();
             return;
         }
         if (unstick) {
@@ -222,7 +228,6 @@ void search_green(const mission_vision_t *v, int new_frame, uint32_t age)
         remember_search_side(v->dx);
         enter_step(MS_ALIGN_APPROACH);
         approach_start(&stage.capture.approach);
-#ifdef SHOPB_ROW_BENCH
         if ((v->flags & MV_ROW_END) && trip.row_attempts < 3 && g_app.team != TEAM_UNSET &&
             servo_get_gimbal_us() == GIMBAL_HOME_US && imu_get_state()->online) {
             trip.row_attempts++;
@@ -235,7 +240,6 @@ void search_green(const mission_vision_t *v, int new_frame, uint32_t age)
             stage.capture.row_shift = (magnitude(v->dx) * 83 / 100 + 47) * 141 / 100;
             chassis_zero_odom();
         }
-#endif
         break;
     case SCAN_CLUSTER:
         if ((v->flags & MV_SCATTER) && (!stage.search.mix_requested ||
@@ -255,6 +259,7 @@ void search_green(const mission_vision_t *v, int new_frame, uint32_t age)
             trip.cluster_breaks++;
             stage.search.cluster_phase = CLUSTER_TRACK;
             if (v->flags & MV_SCATTER) {
+                trip.scattered = 1;
                 stage.search.cluster_phase = CUT_AIM;
             }
             stage.search.cluster_phase_ms = hal_millis();
@@ -306,7 +311,12 @@ static void cut_cluster(const mission_vision_t *v, int fresh, uint32_t now, uint
         hold_capture("scatter guard");
         return;
     }
-    if ((v->flags & MV_HAZARD) &&
+    /* A cut may not keep pushing the pile into the opposite half.
+     * Only use the launch envelope when a field reference is configured. */
+    if (((v->flags & MV_HAZARD) ||
+         (!trip.nav_lost && BAY_LAUNCH_Y_MM < 0 &&
+          trip.y_q10/1024 > 1740 + BAY_LAUNCH_Y_MM &&
+          nav_sine(imu_get_yaw_tdeg()/10+90) > 0)) &&
         (stage.search.cluster_phase == CUT_PUSH || stage.search.cluster_phase == CUT_SWEEP)) {
         trip.nudge_yaw_tdeg = imu_get_yaw_tdeg();
         cut_phase(CUT_BACK, now);
@@ -329,18 +339,18 @@ static void cut_cluster(const mission_vision_t *v, int fresh, uint32_t now, uint
         cut_phase(CUT_PUSH, now);
         break;
     case CUT_PUSH:
-        if (age >= 2600U || chassis_get_odom_mm() >= stage.search.cut_mm) cut_phase(CUT_SWEEP, now);
+        if (age >= 3100U || chassis_get_odom_mm() >= stage.search.cut_mm) cut_phase(CUT_SWEEP, now);
         else chassis_drive_heading(90, heading);
         break;
     case CUT_SWEEP:
-        heading += stage.search.cut_sign * 200;
-        if (age >= 500U || stage.search.cut_sign * imu_heading_error_tdeg(heading) < 25) {
+        heading += stage.search.cut_sign * 460;
+        if (age >= 900U || stage.search.cut_sign * imu_heading_error_tdeg(heading) < 25) {
             trip.nudge_yaw_tdeg = imu_get_yaw_tdeg();
             cut_phase(CUT_BACK, now);
-        } else chassis_set_vw(-12, imu_heading_error_tdeg(heading)>0 ? 52 : -52);
+        } else chassis_set_vw(10, imu_heading_error_tdeg(heading)>0 ? 52 : -52);
         break;
     case CUT_BACK:
-        if (chassis_get_odom_mm() <= -300) cut_phase(CUT_SETTLE, now);
+        if (chassis_get_odom_mm() <= -270) cut_phase(CUT_SETTLE, now);
         else chassis_drive_heading(-80, heading);
         break;
     case CUT_SETTLE:

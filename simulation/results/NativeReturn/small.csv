@@ -1,0 +1,10 @@
+﻿case,count,offset_mm,yaw_deg,spacing_mm,probe_s,final,time_s,delivery,max_closed,contact,pass
+Nominal,1,60,0,43,6.4,DONE,33.7,[0],1,False,True
+Stress2_0,2,60,0,42,18.3,DONE,45.9,[0],1,False,True
+Stress2_1,2,60,0,44,18.2,DONE,45.9,[0],1,False,True
+Stress2_2,2,60,1,43,18.2,DONE,46.0,[0],1,False,True
+Stress2_3,2,60,-1,43,17.8,DONE,45.7,[0],1,False,True
+Stress3_0,3,60,0,42,18.8,DONE,46.6,[0],1,False,True
+Stress3_1,3,60,0,44,18.3,DONE,46.2,[0],1,False,True
+Stress3_2,3,60,1,43,17.8,DONE,45.8,[0],1,False,True
+Stress3_3,3,60,-1,43,18.5,DONE,46.5,[0],1,False,True

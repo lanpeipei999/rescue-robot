@@ -20,6 +20,8 @@ SOURCES = {
 
 # Bench baseline from the 2026-12-09 R01 firmware. Keep independent of the live headers.
 BENCH_CONFIG = """
+BAY_LAUNCH_X_MM 0
+BAY_LAUNCH_Y_MM 0
 ZONE_FIRST_APPROACH_MM 550
 ZONE_FIRST_PUSH_MM 170
 ZONE_FIRST_BACKOFF_MM 220

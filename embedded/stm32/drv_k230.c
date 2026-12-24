@@ -152,18 +152,18 @@ static void accept_mission(const int32_t *fields)
         if (delta == 0 || delta >= 5000) return;
     }
     if (track != 0 && track != 1) return;
-#ifdef SHOPB_DEEP_BENCH
     if (flags & MV_DEEP) {
         if (flags != (MV_TARGET | MV_SEATED | MV_DEEP) || view != MV_VIEW_TRACK ||
             dx < -48 || dx > 48 || dy < -95 || dy > 90 || pixels < 11500) return;
-        if (pixels > 24000 && (pixels < 35000 || pixels > 53000 ||
+        if (pixels > 24000 && dy < 5) {
+            if (dy < -84 || pixels < 27000 || pixels > 46000 || dx < -42 || dx > 42) return;
+        } else if (pixels > 24000 && (pixels < 35000 || pixels > 53000 ||
                                dx < -32 || dx > 32 || dy < 5 || dy > 85)) return;
     } else
-#endif
     if (flags & ~(MV_TARGET | MV_SEATED | MV_ZONE | MV_INSIDE | MV_WAIT | MV_OPPONENT | MV_MULTI | MV_CLUSTER | MV_ENTRY |
                   MV_ZONE_NEAR | MV_MOUTH_EMPTY | MV_ZONE_CLEAR | MV_DROP_OK | MV_HAZARD | MV_ROW_END | MV_WING | MV_OBSTRUCTED | MV_SCATTER)) return;
     if ((flags & MV_SCATTER) && (flags != (MV_CLUSTER | MV_SCATTER) ||
-        view != MV_VIEW_TRACK || (dy > -75 && dy < 75) || dy > 225 || dy < -225 || pixels < 240)) return;
+        view != MV_VIEW_TRACK || (dy > -65 && dy < 65) || dy > 375 || dy < -375 || pixels < 240)) return;
     if ((flags & MV_ROW_END) && (flags != (MV_TARGET | MV_ROW_END) ||
         view != MV_VIEW_TRACK || dx < -80 || dx > 80 || (dx > -16 && dx < 16))) return;
     if (view != MV_VIEW_TRACK) {
@@ -196,7 +196,7 @@ static void accept_mission(const int32_t *fields)
         } else if (flags != MV_OBSTRUCTED || dx < -1 || dx > 1 || dy || pixels) return;
     } else if (flags & MV_CLUSTER) {
         if (track || (flags & (MV_TARGET | MV_SEATED | MV_INSIDE | MV_WAIT | MV_MULTI)) ||
-            dx < -320 || dx >= 320 || dy < -240 || dy >= 240 ||
+            dx < -320 || dx >= 320 || (!(flags & MV_SCATTER) && (dy < -240 || dy >= 240)) ||
             pixels < 1 || pixels > 640 * 480) return;
     } else if (!(flags & MV_TARGET)) {
         /* A raised camera can see either bay while the guide is out of view. */

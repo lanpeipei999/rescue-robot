@@ -1,4 +1,4 @@
-"""Run after python build.py --bench --deep, with a distinct output prefix."""
+"""Run after python build.py --bench, with a distinct output prefix."""
 from run import run
 from referee import passed
 import json

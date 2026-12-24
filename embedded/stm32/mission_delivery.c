@@ -22,7 +22,7 @@ int relock_guide(const mission_vision_t *v, uint32_t now, uint32_t paused)
     if (trip.link_paused == 2 && v->seq != trip.seq &&
         (seated(v) || (finding_seat && (v->flags & MV_MULTI)))) return 1;
     if (trip.link_paused == 1 || now - mission_view()->gaze_ms >= 400U) {
-        k230_send_cmd("GUIDE", trip.session);
+        k230_send_cmd(finding_seat && deep_view() ? "DEEP" : "GUIDE", trip.session);
         trip.seq = v->seq;
         mission_view()->gaze_ms = now;
         trip.link_paused = 2;
@@ -47,13 +47,15 @@ void delivery_begin(void)
     stage.delivery.delivery_start_ms = hal_millis();
     stage.delivery.scan_start_yaw = imu_get_yaw_tdeg();
     trip.search_warnings = 0;
-#ifdef SHOPB_ROW_BENCH
+    if (trip.scattered && !trip.nav_lost && BAY_LAUNCH_Y_MM && ZONE_FIRST_RPM > 0) {
+        stage.delivery.homing = 1;
+        chassis_zero_odom();
+    }
     if (trip.row_tried == 1) {
         chassis_zero_odom();
         stage.delivery.return_yaw_tdeg = imu_get_yaw_tdeg();
     }
-#endif
-    if (g_app.team != TEAM_UNSET) set_gaze(GIMBAL_LOOK_FAR_US);
+    if (g_app.team != TEAM_UNSET) set_gaze(stage.delivery.homing ? GIMBAL_HOME_US : GIMBAL_LOOK_FAR_US);
 }
 
 static int stable_escort_target(const mission_vision_t *v)
@@ -79,8 +81,10 @@ int delivery_ready(const mission_vision_t *v, int new_frame)
     int side_seat = g_app.mstep == MS_FIND_ZONE && g_app.team != TEAM_UNSET &&
         servo_get_claw_us() == CLAW_ESCORT_US && servo_get_gimbal_us() == GIMBAL_LOOK_NEAR_US &&
         v->track == 1 && v->flags == (MV_TARGET | MV_SEATED) &&
-        magnitude(v->dx) >= 145 && magnitude(v->dx) <= 205 && v->dy >= 100 &&
-        v->pixels >= 21000 && v->pixels <= 51000;
+        v->dy >= 100 && ((magnitude(v->dx) >= 145 && magnitude(v->dx) <= 205 &&
+        v->pixels >= 21000 && v->pixels <= 51000) ||
+        (trip.scattered && magnitude(v->dx) <= 105 && v->dy <= 155 &&
+         v->pixels >= 26000 && v->pixels <= 43000));
     if (g_app.mstep == MS_FIND_ZONE && new_frame && (side_seat || seated(v))) {
         if (step_ctx.evidence && magnitude(v->dx - stage.delivery.ref_dx) > 48) {
             step_ctx.evidence = 0U;
@@ -204,13 +208,100 @@ static int bay_motion_ok(const mission_vision_t *v)
     return 1;
 }
 
+static void scan_turn(int rpm, uint32_t now)
+{
+    mission_delivery_t *d = &stage.delivery;
+    int32_t yaw = imu_get_yaw_tdeg();
+    int sign = rpm < 0 ? -1 : 1;
+    if (!trip.scattered) { chassis_set_vw(0,rpm); return; }
+    if (d->turn_active != sign || magnitude(yaw-d->turn_origin) >= 30) {
+        d->turn_active = sign;
+        d->turn_origin = yaw;
+        d->turn_since = now;
+    } else if (now-d->turn_since >= 600U) {
+        chassis_stop();
+        if (++d->unsticks > 2) { hold_capture("bay turn blocked"); return; }
+        d->escape = 1;
+        d->turn_active = 0;
+        d->phase_ms = now;
+        chassis_zero_odom();
+        return;
+    }
+    chassis_set_vw(0,sign*30);
+}
+
+/* Maximise the dot product with the return vector. The table and all
+ * products fit signed 32 bits for the bounded match displacement. */
+static int coarse_return(const mission_vision_t *v, uint32_t now)
+{
+    mission_delivery_t *d = &stage.delivery;
+    int32_t x = BAY_LAUNCH_X_MM - trip.x_q10/1024;
+    int32_t y = BAY_LAUNCH_Y_MM - trip.y_q10/1024;
+    int32_t r2 = x*x+y*y;
+    int32_t best = INT32_MIN, bearing = 0, score, error;
+    int a;
+    if (!imu_get_state()->online || now-v->rx_tick_ms >= PUSH_FRAME_MS) {
+        chassis_stop();
+        return 1;
+    }
+    if (trip.nav_lost && d->homing) { hold_capture("return odometry lost"); return 1; }
+    if (d->escape) {
+        if (now-d->phase_ms > 1400U) hold_capture("bay backoff blocked");
+        else if (chassis_get_odom_mm() > -70) chassis_set_vw(-30,0);
+        else { d->escape = 0; chassis_stop(); chassis_zero_odom(); }
+        return 1;
+    }
+    if (!d->homing) return 0;
+    if (v->flags & (MV_HAZARD | MV_OPPONENT)) {
+        if (!d->detour || d->detour == 2) {
+            if (++d->detours > 2) { hold_capture("return blocked"); return 1; }
+            d->detour = 1;
+            d->return_yaw_tdeg = imu_get_yaw_tdeg() + (x >= 0 ? 450 : -450);
+        }
+    }
+    if (d->detour == 1) {
+        error = imu_heading_error_tdeg(d->return_yaw_tdeg);
+        if (magnitude(error)>50) scan_turn(error,now);
+        else if (v->flags & (MV_HAZARD | MV_OPPONENT)) hold_capture("return still blocked");
+        else {
+            chassis_stop();
+            d->turn_active = 0;
+            d->detour = 2;
+            chassis_zero_odom();
+        }
+        return 1;
+    }
+    if (d->detour == 2 && !(v->flags & MV_ZONE) && chassis_get_odom_mm() < 140) {
+        chassis_drive_heading(28,d->return_yaw_tdeg);
+        return 1;
+    }
+    d->detour = 0;
+    if ((v->flags & MV_ZONE) ||
+        r2 <= (d->homing==1 ? 1000000 : 902500) || chassis_get_odom_mm() > 1100) {
+        d->homing = d->turn_active = 0;
+        d->scan_start_yaw = imu_get_yaw_tdeg();
+        return 0;
+    }
+    for (a=0; a<360; ++a) {
+        score = x*nav_sine(a)+y*nav_sine(a+90);
+        if (score>best) { best=score; bearing=a*10; }
+    }
+    d->homing = 2;
+    error = imu_heading_error_tdeg(bearing);
+    if (magnitude(error)>55) scan_turn(error,now);
+    else {
+        d->turn_active = 0;
+        chassis_set_vw(44, clamp_i32(error/6,-8,8));
+    }
+    return 1;
+}
+
 static void visual_delivery(const mission_vision_t *v, int new_frame)
 {
     uint32_t now = hal_millis();
     int near_view = stage.delivery.view.gaze_us == GIMBAL_LOOK_NEAR_US;
 
     if (g_app.mstep == MS_FIND_ZONE) {
-#ifdef SHOPB_ROW_BENCH
         /* Clear the neighbours before swinging the closed guard around. */
         if (trip.row_tried == 1) {
             if (now - stage.delivery.delivery_start_ms > 2600U || chassis_get_odom_mm() > 10) {
@@ -229,7 +320,6 @@ static void visual_delivery(const mission_vision_t *v, int new_frame)
             set_gaze(GIMBAL_LOOK_FAR_US);
             return;
         }
-#endif
         /* Continuous IMU yaw. Do not orbit with a captured block indefinitely. */
         if (!near_view && magnitude(imu_get_yaw_tdeg() - stage.delivery.scan_start_yaw) >= 3600) {
             hold_capture("bay unseen after full sweep");
@@ -260,6 +350,7 @@ static void visual_delivery(const mission_vision_t *v, int new_frame)
             return;
         }
 #endif
+        if (!near_view && trip.scattered && coarse_return(v,now)) return;
         if (near_view) {
             if (!(v->flags & MV_SEATED) && now - mission_view()->gaze_ms >= 400U) {
                 k230_send_cmd("GUIDE", trip.session);
@@ -277,12 +368,12 @@ static void visual_delivery(const mission_vision_t *v, int new_frame)
         } else if (!(v->flags & MV_ZONE)) {
             step_ctx.evidence = 0U;
             if (stage.delivery.bay_search_dir && ++step_ctx.misses < DROP_FRAMES) chassis_stop();
-            else chassis_set_vw(0, (stage.delivery.bay_search_dir ? stage.delivery.bay_search_dir : 1) * CREEP_RPM);
+            else scan_turn((stage.delivery.bay_search_dir ? stage.delivery.bay_search_dir : 1) * CREEP_RPM,now);
         } else if (magnitude(v->zone_dx) > BAY_CENTER_PX) {
             step_ctx.misses = 0U;
             step_ctx.evidence = 0U;
             stage.delivery.bay_search_dir = v->zone_dx > 0 ? -1 : 1;
-            chassis_set_vw(0, pivot(v->zone_dx));
+            scan_turn(pivot(v->zone_dx),now);
         } else {
             step_ctx.misses = 0U;
             if (!stage.delivery.bay_search_dir) stage.delivery.bay_search_dir = 1;

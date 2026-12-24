@@ -58,7 +58,7 @@ low_scan_result_t low_scan_step(low_scan_action_t *scan, const mission_vision_t 
     }
     /* Start the sweep timer once the gimbal has reached the new pose. */
     if (!chassis_get_telemetry()->running) scan->empty_since_ms = now;
-    if (now - scan->empty_since_ms >= SCAN_PITCH_MS) {
+    if (now - scan->empty_since_ms >= (scan->quick_scan ? 1800U : SCAN_PITCH_MS)) {
         chassis_stop();
         scan->waiting = 0;
         scan->pitch_us = scan->pitch_us == CLUSTER_SCAN_ALT_US ?

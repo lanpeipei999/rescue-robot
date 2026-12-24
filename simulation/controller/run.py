@@ -25,7 +25,9 @@ def appearance(M,pts):
  M.vis.headlight.ambient[:]=[.55]*3;M.vis.headlight.diffuse[:]=[.41]*3
  M.geom('ground').rgba[:]=[.78,.79,.8,1]
  M.geom('divider').rgba[:]=[.14,.13,.17,1]
- for name in ['rear','wall','rightwall','rail']:M.geom(name).rgba[:]=[.57,.34,.84,1]
+ for name in ['rear','wall','rightwall','rail','divider']:
+  if name != 'divider':M.geom(name).rgba[:]=[.57,.34,.84,1]
+  M.geom('blue_'+name).rgba[:]=M.geom(name).rgba
  for j,pt in enumerate(pts):M.geom('cube'+str(j)).rgba[:]=dict(green=[.3,.75,.11,1],orange=[1,.48,.09,1],blue=[.39,.65,.79,1],black=[.08,.09,.1,1])[pt[2]]
 
 def run(key,tilt=12,off=60,fr=.4,yaw0=0,count=20,near=36,spacing=43,overlay=True,overhead=False,forward_offset=0,wheel_pulse=None,grid=1,record=True,historical=False):
@@ -67,6 +69,9 @@ def run(key,tilt=12,off=60,fr=.4,yaw0=0,count=20,near=36,spacing=43,overlay=True
    deep=camera_view(rend,d,R,radians(50))
    Image.fromarray(deep).save(out/f'{key}_{test.step}_50.png')
    checks.add(test.step)
+  if test.step=="FIND_ZONE" and lock.guide_view and deg==36 and "returned" not in checks:
+   Image.fromarray(rgb).save(out/f'{key}_return.png')
+   checks.add("returned")
   boxes=detect(rgb) if overlay and j%2==0 else []
   frame=ReplayFrame.__new__(ReplayFrame)
   frame.bgr=cv2.cvtColor(rgb,cv2.COLOR_RGB2BGR)
@@ -91,9 +96,9 @@ def run(key,tilt=12,off=60,fr=.4,yaw0=0,count=20,near=36,spacing=43,overlay=True
   test.send(cmd=servo.command() if servo else "-",obs=obs,ms=20,delta=delta,yaw=round(degrees(yaw)*10))
   if test.gaze:
    lock.edge=test.gaze=="EDGE"
-   lock.mixed=test.gaze=="MIX"
+   lock.mixed=32 if test.gaze=="MID" else test.gaze=="MIX"
   if test.gaze:lock.wing=-1 if test.gaze=='LEFT' else 1 if test.gaze=='RIGHT' else 0
-  if test.gaze in ('TRACK','MIX'):lock.deep=lock.guide_view=lock.looking_up=False
+  if test.gaze in ('TRACK','MIX','MID'):lock.deep=lock.guide_view=lock.looking_up=False
   elif test.gaze:
    lock.set_gaze(test.gaze=='LOOK');lock.deep=test.gaze=='DEEP'
   loc=[(d.xpos[M.body('b'+str(i)).id]-d.xpos[1])@d.xmat[1].reshape(3,3)*1000 for i in range(n)]
@@ -122,7 +127,7 @@ def run(key,tilt=12,off=60,fr=.4,yaw0=0,count=20,near=36,spacing=43,overlay=True
    if k:
     total=round((q[7]+q[8]-wheel)*16.25)
     test.send(cmd=servo.command() if servo else "-",ms=20,delta=total-odom)
-    if test.gaze=="MIX":lock.mixed=True
+    if test.gaze in ("MIX","MID"):lock.mixed=32 if test.gaze=="MID" else True
     if test.gaze in ('LEFT','RIGHT'):lock.wing=-1 if test.gaze=='LEFT' else 1
     odom=total
    goal=radians(max(0,min(106,(1800-test.actual_claw)*106/560)))
@@ -143,10 +148,10 @@ def run(key,tilt=12,off=60,fr=.4,yaw0=0,count=20,near=36,spacing=43,overlay=True
      ids=np.flatnonzero((abs(xx)<58)&(yy>0)&(yy<109+36*np.sqrt(np.maximum(0,1-(xx/58)**2)))).tolist()
      if len(ids)!=1 or pts[ids[0]][2]!="green" or ids!=inside:
       closed_violation=[j*100+k*20+tick,test.step,ids]
-    if not contact and q[1] > -0.30:
+    if not contact and (q[1] > -0.30 or q[1] < -1.98):
      for cc in d.contact:
       names=[M.geom(int(gid)).name for gid in cc.geom]
-      if any(h in ['rail','wall','rightwall','divider','rear'] for h in names) and not any(h.startswith('cube') for h in names):contact=names;break
+      if any(h.startswith('blue_') or h in ['rail','wall','rightwall','divider','rear'] for h in names) and not any(h.startswith('cube') for h in names):contact=names;break
  loc=[(d.xpos[M.body('b'+str(i)).id]-d.xpos[1])@d.xmat[1].reshape(3,3)*1000 for i in range(n)]
  print('world',key,(d.xpos[M.body('b0').id]*1000).round(1),flush=True)
  print('FINAL',key,[(i,v.round(1).tolist()) for i,v in enumerate(loc) if abs(v[0])<58 and 0<v[1]<145],flush=True)

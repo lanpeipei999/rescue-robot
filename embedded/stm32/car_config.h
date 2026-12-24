@@ -37,6 +37,13 @@
 #define GIMBAL_HOME_US          1700U
 /* First green delivery. Zero keeps the car stopped after bay alignment.
  * Set all four after measuring the actual field and the K230 front line. */
+/* Supply bay centre relative to launch, mm. Zero Y disables uncalibrated homing. */
+#ifndef BAY_LAUNCH_X_MM
+#define BAY_LAUNCH_X_MM 0
+#endif
+#ifndef BAY_LAUNCH_Y_MM
+#define BAY_LAUNCH_Y_MM 0
+#endif
 #ifndef ZONE_FIRST_APPROACH_MM
 #define ZONE_FIRST_APPROACH_MM 550
 #endif

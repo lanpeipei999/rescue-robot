@@ -10,8 +10,8 @@ if '--native' in sys.argv and {'--bench','--deep','--corner'}.intersection(sys.a
 if '--corner' in sys.argv:
  if not {'--bench', '--deep'} <= set(sys.argv): sys.exit('--corner requires --bench --deep')
  shutil.copyfile('corner.h',fw/'corner.h')
-bay_args = ['-DZONE_FIRST_RPM=30','-DZONE_FIRST_PUSH_MM=250','-DZONE_FIRST_BACKOFF_MM=330','-DZONE_FIRST_APPROACH_MM=1500'] if '--native' in sys.argv else []
-subprocess.run([os.getenv('CC') or shutil.which('gcc') or r'C:/Program Files (x86)/Dev-Cpp/MinGW64/bin/gcc.exe','-std=c99','-O2','-Wall','-Wextra','-Werror',*(['-DSHOPB_CORNER_BENCH'] if '--corner' in sys.argv else []),*(['-DSHOPB_DEEP_BENCH'] if '--deep' in sys.argv else []),*(['-DSHOPB_ROW_BENCH','-DZONE_FIRST_RPM=30','-DZONE_FIRST_PUSH_MM=225','-DZONE_FIRST_BACKOFF_MM=330','-DZONE_FIRST_APPROACH_MM=950'] if '--bench' in sys.argv else []),*bay_args,'test_green_trip.c','-o','test.exe'],cwd=fw,check=True)
+bay_args = ['-DBAY_LAUNCH_X_MM=-150','-DBAY_LAUNCH_Y_MM=-800','-DZONE_FIRST_RPM=30','-DZONE_FIRST_PUSH_MM=240','-DZONE_FIRST_BACKOFF_MM=330','-DZONE_FIRST_APPROACH_MM=1500'] if '--native' in sys.argv else []
+subprocess.run([os.getenv('CC') or shutil.which('gcc') or r'C:/Program Files (x86)/Dev-Cpp/MinGW64/bin/gcc.exe','-std=c99','-O2','-Wall','-Wextra','-Werror',*(['-DSHOPB_CORNER_BENCH'] if '--corner' in sys.argv else []),*(['-DZONE_FIRST_RPM=30','-DZONE_FIRST_PUSH_MM=225','-DZONE_FIRST_BACKOFF_MM=330','-DZONE_FIRST_APPROACH_MM=950'] if '--bench' in sys.argv else []),*bay_args,'test_green_trip.c','-o','test.exe'],cwd=fw,check=True)
 
 marker=fw/'visual_grid'
 if '--corner' in sys.argv: marker.touch()

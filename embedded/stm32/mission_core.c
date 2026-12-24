@@ -281,7 +281,7 @@ int camera_ready(uint32_t now)
     trip.last_motion_ms = now;
     if (current == MS_UNSTICK || current == MS_RELOCATE) stage.recover.phase_ms += paused;
     if (current == MS_TURN_AWAY) stage.delivery.phase_ms += paused;
-    if (current == MS_FIND_ZONE) set_gaze(GIMBAL_LOOK_FAR_US);
+    if (current == MS_FIND_ZONE) set_gaze(stage.delivery.homing ? GIMBAL_HOME_US : GIMBAL_LOOK_FAR_US);
     return 1;
 }
 
@@ -374,7 +374,7 @@ static void step_auto_mission(void)
         recover(opponent || (v->flags & MV_HAZARD));
         return;
     }
-#if defined(SHOPB_ROW_BENCH) && defined(SHOPB_CORNER_BENCH)
+#ifdef SHOPB_CORNER_BENCH
     /* Host-only vision servo experiment. This path crosses cyan projections
        and must never be compiled into a vehicle build. */
 #ifndef SHOPB_HOST_REPLAY
@@ -409,13 +409,20 @@ static void step_auto_mission(void)
         return;
     }
 #endif
+    if (g_app.mstep == MS_FIND_ZONE && stage.delivery.homing && (opponent || (v->flags & MV_HAZARD))) {
+        deliver(v, new_frame);
+        return;
+    }
     if (g_app.mstep == MS_SEARCH_GREEN && g_app.team != TEAM_UNSET && new_frame &&
         !opponent && !stage.search.mix_requested &&
         ((v->flags & (MV_HAZARD | MV_CLUSTER)) || trip.nudged) &&
-        servo_get_gimbal_us() == GIMBAL_HOME_US && servo_get_claw_us() == CLAW_OPEN_US) {
+        servo_get_gimbal_us() == stage.search.scan.pitch_us &&
+        (servo_get_gimbal_us() == GIMBAL_HOME_US ||
+         (trip.scattered && servo_get_gimbal_us() == CLUSTER_SCAN_PITCH_US)) &&
+        servo_get_claw_us() == CLAW_OPEN_US) {
         chassis_stop();
         stage.search.mix_requested = 1;
-        k230_send_cmd("MIX", trip.session);
+        k230_send_cmd(servo_get_gimbal_us() == GIMBAL_HOME_US ? "MIX" : "MID", trip.session);
         return;
     }
     if (g_app.mstep == MS_SEARCH_GREEN && stage.search.mix_requested && !new_frame &&
@@ -438,6 +445,21 @@ static void step_auto_mission(void)
         else relocate("hazard ahead");
         return;
     }
+    if (deep_view() && (g_app.mstep == MS_VERIFY_SEAT || g_app.mstep == MS_PROBE) &&
+        v->flags == (MV_WAIT | MV_MULTI)) {
+        chassis_stop();
+        if (new_frame && servo_get_gimbal_us() == GIMBAL_DN_MAX_US &&
+            servo_get_claw_us() == CLAW_ESCORT_US) {
+            servo_set_claw_target(CLAW_OPEN_US);
+            if (++trip.guard_retries > 3) { hold_capture("mixed guard repeatedly"); return; }
+            trip.guard_escape = 1;
+            g_app.hold_yaw_tdeg = imu_get_yaw_tdeg() + 100 * trip.search_dir;
+            enter_step(MS_RETRY_BACKOFF);
+            chassis_zero_odom();
+            k230_send_cmd("TRACK", trip.session);
+        }
+        return;
+    }
     if (v->flags == MV_OBSTRUCTED &&
         (g_app.mstep == MS_ALIGN_APPROACH || g_app.mstep == MS_VERIFY_SEAT || g_app.mstep == MS_PROBE)) {
         chassis_stop();
@@ -445,16 +467,12 @@ static void step_auto_mission(void)
         if (g_app.mstep == MS_VERIFY_SEAT && age < 1000U) return;
         if (!new_frame || ++step_ctx.misses < 2U) return;
         servo_set_claw_target(CLAW_OPEN_US);
-#ifndef SHOPB_ROW_BENCH
-        hold_capture("guard clearance unverified");
-#else
         if (++trip.guard_retries > 3) { hold_capture("guard repeatedly blocked"); return; }
         trip.guard_escape = 1;
         g_app.hold_yaw_tdeg = imu_get_yaw_tdeg() - 90 * (v->dx ? v->dx : trip.search_dir);
         enter_step(MS_RETRY_BACKOFF);
         chassis_zero_odom();
         k230_send_cmd("TRACK", trip.session);
-#endif
         return;
     }
     if (g_app.mstep == MS_CHECK_MOUTH) {
@@ -510,6 +528,39 @@ static void step_auto_mission(void)
     }
 }
 
+/* Signed distance in the launch frame. Positive X is left, Y is forward.
+ * Accumulate Q10 mm before actions can zero the local travel counter. */
+int32_t nav_sine(int32_t degrees)
+{
+    static const int16_t quarter[91] = {
+    0,18,36,54,71,89,107,125,143,160,178,195,213,
+    230,248,265,282,299,316,333,350,367,384,400,416,433,
+    449,465,481,496,512,527,543,558,573,587,602,616,630,
+    644,658,672,685,698,711,724,737,749,761,773,784,796,
+    807,818,828,839,849,859,868,878,887,896,904,912,920,
+    928,935,943,949,956,962,968,974,979,984,989,994,998,
+    1002,1005,1008,1011,1014,1016,1018,1020,1022,1023,1023,1024,1024
+    };
+    int32_t a = degrees % 360;
+    if (a < 0) a += 360;
+    if (a <= 90) return quarter[a];
+    if (a <= 180) return quarter[180-a];
+    if (a <= 270) return -quarter[a-180];
+    return -quarter[360-a];
+}
+
+static void integrate_travel(void)
+{
+    int32_t delta = chassis_get_odom_mm() - trip.previous_mm;
+    int32_t yaw = imu_get_yaw_tdeg() % 3600;
+    int32_t deg = (yaw + (yaw < 0 ? -5 : 5)) / 10;
+    if (!imu_get_state()->online || delta < -40 || delta > 40) trip.nav_lost = 1;
+    if (trip.nav_lost) return;
+    trip.x_q10 += delta * nav_sine(deg);
+    trip.y_q10 += delta * nav_sine(deg+90);
+    if (magnitude(trip.x_q10)>8192000 || magnitude(trip.y_q10)>8192000) trip.nav_lost = 1;
+}
+
 void mission_step_20ms(void)
 {
     switch (g_app.mode) {
@@ -535,7 +586,9 @@ void mission_step_20ms(void)
             }
             break;
         case MODE_AUTO_MISSION:
+            integrate_travel();
             step_auto_mission();
+            trip.previous_mm = chassis_get_odom_mm();
             break;
         default:
             chassis_stop();

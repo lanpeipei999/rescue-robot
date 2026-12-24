@@ -50,6 +50,8 @@ typedef struct {
     uint32_t retries, claw_jams;
     int search_dir, low_scan, dipped, nudged, cluster_breaks, pair_attempts, local_relooks;
     int32_t nudge_yaw_tdeg;
+    int32_t x_q10, y_q10, previous_mm;
+    int scattered, nav_lost;
 } trip_persist_t;
 
 /* A step change clears evidence even when both steps use the same stage. */
@@ -83,7 +85,9 @@ typedef struct {
 typedef struct {
     mission_view_t view;
     enum { BAY_ALIGN, BAY_APPROACH, BAY_CROSS, BAY_BACK, BAY_EMPTY, BAY_DROP } bay_phase;
-    int bay_search_dir;
+    int bay_search_dir, homing, escape, unsticks, turn_active, detour, detours;
+    int32_t turn_origin;
+    uint32_t turn_since;
     uint32_t bay_view_ms, bay_view_cnt;
     int32_t return_yaw_tdeg, delivery_yaw_tdeg, scan_start_yaw;
     uint32_t delivery_start_ms, phase_ms, escort_samples, seat_ms;
@@ -109,11 +113,21 @@ typedef enum {
     STAGE_INACTIVE, STAGE_SEARCH, STAGE_CAPTURE, STAGE_DELIVERY, STAGE_RECOVERY
 } mission_stage_kind_t;
 
+int32_t nav_sine(int32_t degrees);
 extern app_ctx_t g_app;
 extern trip_persist_t trip;
 extern mission_step_ctx_t step_ctx;
 extern mission_stage_t stage;
 extern mission_stage_kind_t stage_kind;
+
+/* Only the archived 36 degree camera recordings use the shorter endpoint. */
+#ifndef INSPECTION_US
+#define INSPECTION_US GIMBAL_DN_MAX_US
+#endif
+static __inline int deep_view(void)
+{
+    return g_app.team != TEAM_UNSET && INSPECTION_US == GIMBAL_DN_MAX_US;
+}
 
 static __inline mission_view_t *mission_view(void)
 {

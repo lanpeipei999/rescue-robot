@@ -87,6 +87,25 @@ class ShopBFrameTest(unittest.TestCase):
         for candidates in ([left,right],[right,left]):
             self.assertEqual(m.mixed_field(frame, candidates, candidates), (right,None))
 
+    def test_dark_neighbour_enables_distant_narrow_cut_without_orange(self):
+        frame = Mock()
+        dark = Blob(255,234,40,33)
+        frame.find_blobs.side_effect = lambda labs, **kw: [dark] if labs == [(0,14,-10,10,-10,10)] else []
+        narrow = Blob(292,210,58,38)
+        target, cut = m.mixed_field(frame, [narrow], [])
+        self.assertIsNone(target)
+        self.assertEqual(cut[4], m.CLUSTER | m.SCATTER)
+        self.assertTrue(450 < 2*abs(cut[2]) <= 750)
+        self.assertEqual(m.mixed_field(frame, [narrow], [], pitch=32), (None,None))
+
+    def test_clear_side_at_both_scan_pitches(self):
+        left,right = Blob(155,260,55,58),Blob(435,260,55,58)
+        frame = Mock()
+        cyan = Blob(102,260,55,58)
+        frame.find_blobs.side_effect = lambda labs, **kw: [cyan] if labs == [m.LIGHT_BLUE] else []
+        for pitch in (12,32):
+            self.assertEqual(m.mixed_field(frame,[left,right],[left,right],pitch), (right,None))
+
     def test_far_pair_cannot_confirm_delivery(self):
         frame = self.frame("far_pair")
         lock = m.GreenLock()
@@ -113,6 +132,15 @@ class ShopBFrameTest(unittest.TestCase):
             blobs = m.green_blobs(frame)[0]
             target = max(blobs, key=lambda b:b.pixels())
             self.assertEqual(m.guard_blocker(frame,target,blobs), expected)
+
+    def test_deep_foreign_and_second_green_veto(self):
+        import cv2
+        for rgb in ((15,15,15), (245,124,24), (99,166,201), (80,190,30)):
+            with self.subTest(rgb=rgb):
+                frame = self.frame("down")
+                frame.bgr[290:328,145:177] = rgb[::-1]
+                frame.lab = cv2.cvtColor(frame.bgr, cv2.COLOR_BGR2LAB)
+                self.assertEqual(m.deep_inspection(frame, "RED")[4], m.WAIT | m.MULTI)
 
     def test_deep_shadow_requires_complete_silhouette(self):
         obs = m.deep_inspection(self.frame("shadow"), "RED")
@@ -919,19 +947,49 @@ MOUTH_US = 2180
 GUIDE_SETTLE_MS = 160
 
 
+def trip_harness(work, defines=()):
+    return build_harness(work, "test_green_trip.c",
+                         ["mission_core.c", "mission_search.c", "mission_capture.c",
+                          "mission_delivery.c", "mission_internal.h",
+                          "mission_actions.c", "mission_actions.h",
+                          "mission_ctrl.h", "chassis_ctrl.h",
+                          "drv_imu.h", "drv_servo.c", "drv_servo.h", "drv_vbat.h",
+                          "cli_telemetry.c", "cli_telemetry.h", "drv_wifi.h"],
+                         defines=defines)
+
+
+class NativeFirmwareTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.program = trip_harness(Path(tmp.name))
+
+    def test_navigation_and_blocked_turn(self):
+        subprocess.run([str(self.program), "--check-navigation"], check=True, timeout=10)
+
+    def test_default_deep_confirmation_and_veto(self):
+        t = TripTest()
+        t.program = self.program
+        t.setUp()
+        self.addCleanup(t.doCleanups)
+        t.start()
+        t.enter_guide()
+        t.until(SEAT, "SEAT", limit=3)
+        self.assertEqual((t.gaze, t.pitch), ("DEEP", 2400))
+        t.until((1,12,-50,32000,m.TARGET | m.SEATED | m.DEEP,0), "PROBE")
+        self.assertEqual(t.send((1,0,0,0,m.WAIT | m.MULTI,0)), "RETRY")
+        self.assertEqual((t.v,t.w,t.claw), (0,0,CLAW_OPEN_US))
+
+
 class TripTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(tmp.cleanup)
-        cls.program = build_harness(Path(tmp.name), "test_green_trip.c",
-                                    ["mission_core.c", "mission_search.c", "mission_capture.c",
-                                     "mission_delivery.c", "mission_internal.h",
-                                     "mission_actions.c", "mission_actions.h",
-                                     "mission_ctrl.h", "chassis_ctrl.h",
-                                     "drv_imu.h", "drv_servo.c", "drv_servo.h", "drv_vbat.h",
-                                     "cli_telemetry.c", "cli_telemetry.h", "drv_wifi.h"],
-                                    defines=("ZONE_FIRST_APPROACH_MM=300",
+        cls.program = trip_harness(Path(tmp.name),
+                                    defines=("INSPECTION_US=2300",  # archived GUIDE recordings
+                                             "ZONE_FIRST_APPROACH_MM=300",
                                              "ZONE_FIRST_PUSH_MM=85",
                                              "ZONE_FIRST_BACKOFF_MM=150",
                                              "ZONE_FIRST_RPM=22"))
@@ -991,7 +1049,7 @@ class TripTest(unittest.TestCase):
                 self.assertEqual(token, self.session)
                 self.camera_view = self.bay_command = command
                 return self.step
-            if command in ("LOOK", "GUIDE", "DEEP", "LEFT", "RIGHT", "EDGE", "MIX", "TRACK"):
+            if command in ("LOOK", "GUIDE", "DEEP", "LEFT", "RIGHT", "EDGE", "MIX", "MID", "TRACK"):
                 self.assertEqual(token, self.session)
                 self.gaze = command
                 return self.step
@@ -1027,6 +1085,26 @@ class TripTest(unittest.TestCase):
             self.send(hazard)
         self.assertEqual(self.step, "SEARCH")
         self.assertEqual(self.claw, CLAW_OPEN_US)
+
+    def test_dense_sweep_and_home_reacquisition(self):
+        self.start_dense_cut()
+        cut = (0,8,120,2450,m.CLUSTER | m.SCATTER,0)
+        for _ in range(16):
+            self.send(cut, delta=30)
+        self.assertEqual((self.v,self.w,self.actual_claw), (10,52,CLAW_OPEN_US))
+        self.send(cut,yaw=460,ms=20)
+        self.stop_check()
+        self.send(cut)
+        self.assertLess(self.v, 0)
+        for _ in range(9):
+            self.send(cut,delta=-30)
+        self.stop_check()
+        for _ in range(3):
+            self.send(cut)
+        self.assertEqual((self.step,self.pitch), ("SEARCH",CENTER_US))
+        for _ in range(21):
+            self.send((0,0,0,0,0,0))
+        self.assertEqual(self.pitch, 2200)
 
     def test_dense_cut_does_not_coast_on_lost_camera(self):
         self.start_dense_cut()

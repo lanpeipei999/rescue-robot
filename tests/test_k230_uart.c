@@ -209,24 +209,19 @@ static void test_shopb_views(void)
     frame("M,27,1,1,0,-40,220,262147,0");
     assert(m->ok_cnt == 1);
     frame("M,27,1,1,0,-40,15000,262147,0");
-#ifdef SHOPB_DEEP_BENCH
     assert(m->ok_cnt == 2 && m->flags == (MV_DEEP | MV_TARGET | MV_SEATED));
-#else
-    assert(m->ok_cnt == 1);
-#endif
     frame("M,27,2,1,0,28,34999,262147,0");
     frame("M,27,2,1,0,28,53001,262147,0");
     frame("M,27,2,1,33,28,40084,262147,0");
     frame("M,27,2,1,0,86,40084,262147,0");
-#ifdef SHOPB_DEEP_BENCH
     assert(m->ok_cnt == 2);
-#endif
     frame("M,27,2,1,-5,28,40084,262147,0");
-#ifdef SHOPB_DEEP_BENCH
     assert(m->ok_cnt == 3 && m->pixels == 40084);
-#else
-    assert(m->ok_cnt == 1);
-#endif
+    frame("M,27,3,1,43,-52,32800,262147,0");
+    frame("M,27,3,1,12,-52,46001,262147,0");
+    assert(m->ok_cnt == 3);
+    frame("M,27,3,1,12,-52,32800,262147,0");
+    assert(m->ok_cnt == 4);
     k230_begin_mission(28);
     frame("M,28,0,1,35,100,400,524289,0");
     frame("M,28,0,1,35,406,400,524288,0");
@@ -241,8 +236,8 @@ static void test_shopb_views(void)
     frame("M,28,2,0,-1,250,0,16384,0");
     assert(m->ok_cnt == 3 && m->flags == MV_HAZARD);
     frame("M,28,3,0,40,120,1000,2097152,0");
-    frame("M,28,3,0,40,226,1000,2097280,0");
-    frame("M,28,3,0,40,-74,1000,2097280,0");
+    frame("M,28,3,0,40,376,1000,2097280,0");
+    frame("M,28,3,0,40,-64,1000,2097280,0");
     frame("M,28,3,1,40,120,1000,2097280,0");
     assert(m->ok_cnt == 3);
     frame("M,28,3,0,40,-120,1000,2097280,0");
