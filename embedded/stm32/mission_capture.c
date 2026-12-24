@@ -169,7 +169,9 @@ static void pickup_approach(const mission_vision_t *v, int fresh, uint32_t age)
     }
     w = clamp_i32(-95*dx/(mm+72),-40,40);
     if (magnitude(dx)>7 && magnitude(w)<9) w = dx>0 ? -9 : 9;
-    if (c->pick_mode==3 && mm<=93 && magnitude(dx)<=14) {
+    /* At the 32 degree lower crop the reported edge bottoms out near
+     * 84 mm. Leave more centring margin for a partially visible face. */
+    if (c->pick_mode==3 && mm<=93 && magnitude(dx)<=(mm<=85 ? 8 : 11)) {
         chassis_stop();
         if (confirmed(1, fresh)) {
             enter_step(MS_VERIFY_SEAT);

@@ -1429,17 +1429,23 @@ def guard_side_face(blobs):
 def guard_down(frame):
     # Two arc shoulders, each with a neutral dark stripe below a brighter
     # reference band. The centre alone is often occluded by the cube.
-    for sign in (-1, 1):
+    def shoulder(sign, offset):
         hits = 0
         for d, row in ((135,112),(145,119),(155,125),(165,134),(175,144)):
             x = 320 + sign*d
-            ref = frame.get_pixel(x, row-60)
+            ref = frame.get_pixel(x, row+offset)
             arc = frame.get_pixel(x, row)
             if max(arc)-min(arc) <= 24 and min(ref)-max(arc) >= 24:
                 hits += 1
-        if hits < 2:
-            return False
-    return True
+        return hits
+
+    left, right = shoulder(-1, -60), shoulder(1, -60)
+    if min(left, right) >= 2:
+        return True
+    # A dark neighbour can mask the outer reference on one side. Require
+    # four samples on BOTH shoulders before trusting the inner reference.
+    return ((left >= 4 and shoulder(1, 40) >= 4) or
+            (right >= 4 and shoulder(-1, 40) >= 4))
 
 
 def guard_blocker(frame, target, blobs):
@@ -1732,6 +1738,18 @@ def pickup_view(frame, tracker, team):
             if kind=="cyan" and left < 35 and right > -35 and v < 125:
                 return (0,0,0,0,HAZARD,0)
             objects.append((kind,b,u,v,(right-left)*0.5))
+    # At 32 degrees the near edge can leave the image before the target
+    # reaches the latch. Check the whole mouth on every frame, even after
+    # locking a green. A pyramid mostly behind it may only show a thin tip.
+    if pitch == 32:
+        for kind,b,u,v,r in objects:
+            if kind != "green" and v <= 112 and abs(u) < 70:
+                return (0,0,0,0,0,0)
+        for b in frame.find_blobs([(0,14,-10,10,-10,10)], roi=(210,300,220,180),
+                                  x_stride=1, y_stride=1, pixels_threshold=40, area_threshold=50):
+            x,y,w,h = b.rect()
+            if min(w,h) >= 5 and max(w,h) >= 10:
+                return (0,0,0,0,0,0)
     best = None
     spread = None
     for kind,b,u,v,r in objects:
@@ -1768,6 +1786,11 @@ def pickup_view(frame, tracker, team):
                 if other=="cyan":
                     gap -= 15
                 space = min(space,gap)
+            # For an adjacent cube the visible inner edge, not the
+            # centre of a clipped face, can already overlap the 116 mm mouth.
+            if pitch == 32 and any(ob is not b and oy <= 112 and abs(ox)-rad < 58
+                                   for color,ob,ox,oy,rad in objects if color == "green"):
+                continue
             if pitch==12 and not tracker.pick_lock and 195<=v<=500:
                 # Re-enter beside an obstructed green, away from visible cyan.
                 # Aim off centre so one short wing peels off the next face.

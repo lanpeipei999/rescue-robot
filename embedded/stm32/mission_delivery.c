@@ -260,10 +260,35 @@ static int coarse_return(const mission_vision_t *v, uint32_t now)
         if (!d->detour || d->detour == 2) {
             if (++d->detours > 2) { hold_capture("return blocked"); return 1; }
             d->detour = 1;
-            d->return_yaw_tdeg = imu_get_yaw_tdeg() + (x >= 0 ? 450 : -450);
+            /* While still facing away from home, continue the
+             * ongoing pivot past lateral cyan instead of turning
+             * back into the cluster. Never drive on a warning. */
+            if ((v->flags & MV_HAZARD) && !(v->flags & MV_OPPONENT) &&
+                d->turn_active && magnitude(imu_heading_error_tdeg(1800)) >= 900)
+                d->return_yaw_tdeg = imu_get_yaw_tdeg() + 450 * d->turn_active;
+            else
+                d->return_yaw_tdeg = imu_get_yaw_tdeg() + (x >= 0 ? 450 : -450);
         }
     }
+    /* A second avoidance pivot can reveal the bay before the next
+     * side step. Return to visual alignment, which still confirms the
+     * zone and the contents of the closed guard before escort. */
+    if (d->detour == 1 && d->detours > 1 && (v->flags & MV_ZONE) &&
+        !(v->flags & (MV_HAZARD | MV_OPPONENT)) && magnitude(v->zone_dx) <= BAY_STEER_LIMIT_PX) {
+        d->detour = d->homing = d->turn_active = 0;
+        d->scan_start_yaw = imu_get_yaw_tdeg();
+        return 0;
+    }
     if (d->detour == 1) {
+        /* A second reversal can sweep the closed arm through a nearby
+         * cluster. Stop on an ambiguous foreground until fresh evidence. */
+        if (d->detours > 1 && v->flags == MV_WAIT) {
+            chassis_stop();
+            d->turn_active = 0;
+            if (++step_ctx.misses >= DROP_FRAMES) hold_capture("turn path uncertain");
+            return 1;
+        }
+        step_ctx.misses = 0;
         error = imu_heading_error_tdeg(d->return_yaw_tdeg);
         if (magnitude(error)>50) scan_turn(error,now);
         else if (v->flags & (MV_HAZARD | MV_OPPONENT)) {
@@ -280,11 +305,22 @@ static int coarse_return(const mission_vision_t *v, uint32_t now)
         return 1;
     }
     if (d->detour == 2 && chassis_get_odom_mm() < 320 && r2>940900 &&
-        trip.y_q10/1024 < BAY_LAUNCH_Y_MM + 1610) {
+        (trip.y_q10/1024 < BAY_LAUNCH_Y_MM + 1610 ||
+         (magnitude(imu_heading_error_tdeg(1800)) <= 650 && chassis_get_odom_mm() < 160))) {
         chassis_drive_heading(58,d->return_yaw_tdeg);
         return 1;
     }
     d->detour = 0;
+    /* Keep avoidance active for a distant glimpse at the image edge.
+     * Move only with fresh, centred evidence and within the odometry cap. */
+    if (BAY_LAUNCH_Y_MM && ZONE_FIRST_RPM > 0 && (v->flags & MV_ZONE) &&
+        r2 > 1322500 && chassis_get_odom_mm() <= 1100) {
+        if (magnitude(v->zone_dx) > BAY_STEER_LIMIT_PX) return 0;
+        if (!(v->flags & MV_WAIT)) {
+            chassis_set_vw(58, clamp_i32(vision_dx_to_turn_rpm(v->zone_dx),-8,8));
+            return 1;
+        }
+    }
     if ((v->flags & MV_ZONE) ||
         r2 <= (d->homing==1 ? 1000000 : 902500) || chassis_get_odom_mm() > 1100) {
         d->homing = d->turn_active = 0;
@@ -396,7 +432,8 @@ static void visual_delivery(const mission_vision_t *v, int new_frame)
                     servo_get_claw_us() != CLAW_ESCORT_US || (v->flags & (MV_MULTI | MV_OBSTRUCTED)) ||
                     chassis_get_odom_mm() > 5 || now-stage.delivery.phase_ms >= 1800U) {
                     hold_capture("guard recheck blocked");
-                } else if (chassis_get_odom_mm() > -105) {
+                } else if (chassis_get_odom_mm() > -105 &&
+                           (chassis_get_odom_mm() > -60 || !(v->flags & MV_SEATED))) {
                     chassis_drive_heading(-26, stage.delivery.return_yaw_tdeg);
                 } else {
                     chassis_stop();
@@ -447,6 +484,12 @@ static void visual_delivery(const mission_vision_t *v, int new_frame)
             if (now - stage.delivery.phase_ms > 1500U) hold_capture("guard lift timeout");
             return;
         }
+        /* With a near-normal entry almost all forward travel closes
+         * the wheel-to-rail gap. Slow the final 35 mm without shortening
+         * the measured stroke. Oblique entries still need ramp momentum. */
+        if (trip.scattered && BAY_LAUNCH_Y_MM && push.rpm > 40 &&
+            magnitude(imu_heading_error_tdeg(1800)) <= 150 &&
+            chassis_get_odom_mm() >= push.distance_mm - 35) push.rpm = 40;
         result = push_step(&push, 1);
         if (result == PUSH_REVERSED) hold_capture("bay travel reversed");
         else if (result == PUSH_REACHED) {
@@ -514,7 +557,13 @@ static void visual_delivery(const mission_vision_t *v, int new_frame)
 
 void deliver(const mission_vision_t *v, int new_frame)
 {
-    if (hal_millis() - stage.delivery.delivery_start_ms >= DELIVERY_LIMIT_MS) {
+    uint32_t now = hal_millis();
+    /* Only an already confirmed ramp crossing can finish its bounded
+     * stroke. The approach, distance, IMU and obstacle guards still apply. */
+    int finishing_cross = trip.scattered && g_app.team != TEAM_UNSET &&
+        g_app.mstep == MS_ESCORT_PUSH && stage.delivery.bay_phase == BAY_CROSS &&
+        now - stage.delivery.phase_ms < 3500U;
+    if (now - stage.delivery.delivery_start_ms >= DELIVERY_LIMIT_MS && !finishing_cross) {
         if (g_app.team != TEAM_UNSET) hold_capture("bay delivery timeout");
         else if (g_app.mstep == MS_ESCORT_PUSH && chassis_get_odom_mm() > 0)
             hold_capture("DIRECT escort timeout after forward travel");

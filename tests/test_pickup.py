@@ -51,6 +51,20 @@ class PickupViewTest(unittest.TestCase):
         self.assertEqual(tracker.pick_lock, obs[1:3])
         self.assertEqual(m.pickup_view(view((40,330,48,GREEN)), tracker, "RED"), replay.EMPTY)
 
+    def test_locked_pad_rechecks_neighbours_and_thin_black_tip(self):
+        green = (262,450,110,GREEN)
+        for other in ((105,465,70,GREEN), (0,460,160,GREEN), (217,375,10,(16,16,16)),
+                      (407,463,55,(245,124,24))):
+            with self.subTest(other=other):
+                tracker = m.GreenLock()
+                tracker.select_view("PAD")
+                self.assertEqual(m.pickup_view(view(green),tracker,"RED")[4],
+                                 m.PICK | m.TARGET | m.PICK_NEAR)
+                self.assertEqual(m.pickup_view(view(green,other),tracker,"RED"), replay.EMPTY)
+                outside = (0,450,70,(16,16,16))
+                self.assertEqual(m.pickup_view(view(green,outside),tracker,"RED")[4],
+                                 m.PICK | m.TARGET | m.PICK_NEAR)
+
     def test_central_cyan_veto_during_near_tracking(self):
         tracker = m.GreenLock()
         tracker.select_view("PAD")
@@ -95,6 +109,37 @@ class PickupControlTest(unittest.TestCase):
         trip.stop_check()
         trip.send((0,0,0,0,m.CUT_CLEAR,0))
         self.assertGreater(trip.v, 0)
+
+    def test_correct_lateral_offset_before_lowering(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            trip = replay.TripTest()
+            trip.program = replay.trip_harness(Path(tmp))
+            trip.setUp()
+            try:
+                self.enter_native_cut(trip)
+                trip.send((0,0,0,0,m.HAZARD,0))
+                for _ in range(10):
+                    trip.send(replay.EMPTY, delta=-30)
+                for _ in range(12):
+                    if trip.gaze == "FAN":
+                        break
+                    trip.send(replay.EMPTY)
+                target = (1,0,170,4500,m.TARGET | m.PICK,0)
+                trip.until(target, "APPROACH")
+                for _ in range(12):
+                    trip.send(target)
+                    if trip.gaze == "PAD":
+                        break
+                self.assertEqual(trip.gaze, "PAD")
+                near = m.TARGET | m.PICK | m.PICK_NEAR
+                for dx in (-13,-13,-13,14,9):
+                    self.assertEqual(trip.send((1,dx,84,24000,near,0)), "APPROACH")
+                    self.assertEqual((trip.v, trip.claw), (0, replay.CLAW_OPEN_US))
+                    self.assertLess(dx * trip.w, 0)
+                trip.until((1,-8,84,24000,near,0), "SEAT")
+                self.assertEqual(trip.gaze, "DEEP")
+            finally:
+                trip.doCleanups()
 
     def test_stop_for_pitch_switch_and_reject_target_jump(self):
         with tempfile.TemporaryDirectory() as tmp:

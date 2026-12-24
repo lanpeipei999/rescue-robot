@@ -19,6 +19,21 @@ def inspect(*patches):
 
 @unittest.skipIf(cv2 is None, "OpenCV is required for image replay")
 class GuardVisionTest(unittest.TestCase):
+    def test_dark_reference_needs_both_shoulders(self):
+        frame = ReplayFrame(Path(__file__).parent / "fixtures/shopb_down.png")
+        for sign in (-1, 1):
+            frame.bgr[:] = 150
+            for d,y in ((135,112),(145,119),(155,125),(165,134)):
+                frame.bgr[y,320+sign*d] = 55
+                frame.bgr[y,320-sign*d] = 55
+                frame.bgr[y-60,320+sign*d] = 20
+            self.assertTrue(m.guard_down(frame))
+            frame.bgr[134+40,320+sign*165] = 55
+            self.assertFalse(m.guard_down(frame))
+            frame.bgr[134+40,320+sign*165] = 150
+            frame.bgr[134,320-sign*165] = 150
+            self.assertFalse(m.guard_down(frame))
+
     def test_foreign_objects_reject_and_report_side(self):
         for colour in [(15,15,15), (245,124,24), (99,166,201)]:
             for x, side in [(145,-1), (440,1)]:
