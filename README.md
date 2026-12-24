@@ -2,7 +2,7 @@
 
 当前机械版本为 **R02N ShopB**，配 33.5 mm 电机支架、两轮差速、后万向轮、椭圆翻框和复用的 K230 云台。
 
-[首趟闭环与转向后复核](docs/ShopB转向复核.md) · [模拟录像](simulation/results/Turn/闭环TurnNominal.gif)
+[P0–P3 单取回归与限制](docs/ShopB单取复验.md) · [上一版首趟闭环与转向后复核](docs/ShopB转向复核.md) · [模拟录像](simulation/results/Turn/闭环TurnNominal.gif)
 
 ![ShopB 发车状态](mechanical/ShopB/StartB.png)
 

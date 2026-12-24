@@ -3,6 +3,7 @@
 KEY1 starts the mode selected using KEY2. A new session
 clears the lock. Outside missions the LCD and legacy $V preview stay live.
 """
+import math
 import gc
 import os
 import time
@@ -30,10 +31,12 @@ SEATED_PIXELS = 6000
 TARGET, SEATED, ZONE, INSIDE, WAIT, OPPONENT = 1, 2, 4, 8, 16, 32
 ZONE_NEAR, MOUTH_EMPTY, ZONE_CLEAR, DROP_OK = 1024, 2048, 4096, 8192
 HAZARD = 16384
+ROW_END = 131072
+DEEP = 262144
 DELIVERY_VIEW_BITS = {"ZONE": 32768, "EMPTY": 65536, "DROP": 98304}
 # Material-bay bottom in the 1900 us field replay: 268 at A-50 mm,
 # 339-340 at A, and 358 at A+20 mm.
-ZONE_FRONT_TRIGGER_Y = 315
+ZONE_FRONT_TRIGGER_Y = 310
 # Red-bay calibration at 1900 us. Image coordinates start at zero.
 RED_ZONE_GATE_Y = 76
 RED_ZONE_GATE_ROWS = 9
@@ -97,7 +100,7 @@ class CommandReader:
                 fields = body.split(",")
                 if (checksum(body) == code.upper() and len(fields) == 3
                         and fields[0] == "C"
-                        and fields[1] in ("DIRECT", "RED", "BLUE", "STOP", "LOOK", "GUIDE", "TRACK",
+                        and fields[1] in ("DIRECT", "RED", "BLUE", "STOP", "LOOK", "GUIDE", "DEEP", "TRACK",
                                           "CHECK", "CHECK_RED", "CHECK_BLUE", "ZONE", "EMPTY", "DROP")
                         and fields[2].isdigit() and len(fields[2]) <= 10):
                     session = int(fields[2])
@@ -238,9 +241,9 @@ def in_guide(blob, blobs, carrying=False, mouth_roi=GUIDE_ROI, open_guide=False)
             continue
         # A bright top face can leave a one-line green edge above its front.
         # Never hide a second substantial component or an offset neighbour.
-        if (shopb_face(blob) and oh <= 3 and other.pixels() <= 160 and
+        if (shopb_face(blob) and (oh <= 3 or (oh == 4 and ow <= other.pixels() <= ow+4)) and other.pixels() <= 160 and
                 x <= ox and ox+ow <= x+width and 40 <= y-oy <= 110 and
-                ((ow*4 >= width*3 and abs(ox+ow//2 - x-width//2) <= 5) or
+                ((ow*4 >= width*3 and abs(ox+ow//2 - x-width//2) <= min(10, width//16)) or
                  (oh <= 2 and ow <= other.pixels() <= ow+2))):
             continue
         # Thin reflections along the rail on the target edge.
@@ -292,6 +295,7 @@ class GreenLock:
         self.recovery_rise = 0
         # CHECK starts only after both servos have settled at the guide.
         self.mouth_roi = GUIDE_ROI
+        self.deep = False
         self.guide_view = checking
         self.carrying = False
         self.delivery_view = None
@@ -302,6 +306,7 @@ class GreenLock:
         # Preserve the last trusted near-pitch box during intentional occlusion.
         # zone_pair may use the last rectangle as a continuity check for a
         # clipped right bay, but must measure both floors and divider anew.
+        self.deep = False
         self.guide_view = not looking_up
         if looking_up:
             self.carrying = True
@@ -658,18 +663,68 @@ def on_safe_floor(frame, blob):
     return painted * 2 > total
 
 
+def ground_mm(u, bottom, pitch):
+    # Nominal ShopB pinhole and eccentric pivot. Use only a visible ground edge.
+    if bottom >= HEIGHT - 1 or bottom < 0:
+        return None
+    a = pitch * math.pi / 180
+    s, c = math.sin(a), math.cos(a)
+    t = (bottom - 240) / 560
+    if s + t*c <= 0.05:
+        return None
+    scale = (102 - 6.06*s + 53.97*c) / (s + t*c)
+    return ((u-320)*scale/560, -51 + 6.06*c + 53.97*s + (c-t*s)*scale)
+
+
+def floor_edge(frame, x, y, w, h):
+    if w >= 100 and w >= 2*h:
+        return True
+    stripes = 0
+    for i in range(1, 6):
+        for row in range(max(y,y+h-8), min(HEIGHT,y+h+36), 3):
+            r,g,b = frame.get_pixel(x+w*i//6,row)
+            if b >= g+22 and r >= g-5 and 2*r >= b:
+                stripes += 1
+                break
+    return stripes >= 2
+
+
+def row_endpoint(target, candidates):
+    # Only propose a manoeuvre at the home view. F407 verifies its PWM.
+    if len(candidates) not in (2,3) or target not in candidates:
+        return False
+    row = sorted(candidates, key=lambda b: b.rect()[0])
+    if target not in (row[0],row[-1]):
+        return False
+    side = 1 if target is row[-1] else -1
+    if not 16 <= side*offset(target)[0] <= 80:
+        return False
+    prev = None
+    for b in row:
+        x,y,w,h = b.rect()
+        edge = ground_mm(x+w//2, y+h, 12)
+        if (edge is None or not 345 <= edge[1] <= 425 or not 35 <= w <= 66
+                or not 35 <= h <= 70 or b.pixels()*10 < w*h*6):
+            return False
+        if prev and (abs(edge[1]-prev[1]) > 25 or not 30 <= edge[0]-prev[0] <= 65):
+            return False
+        prev = edge
+    return True
+
+
 def opponent_close(frame, team):
     other = "BLUE" if team == "RED" else "RED"
     for region in frame.find_blobs(ZONE_COLORS[other], pixels_threshold=4500, area_threshold=4500):
         x, y, w, h = region.rect()
         if (y + h > 340 and region.pixels() >= 4500
+                and floor_edge(frame,x,y,w,h)
                 and any(paint_color(frame.get_pixel(x + w * i // 4, y + h * j // 4)) == other
                         for i, j in ((2, 2), (1, 2), (3, 2), (2, 1), (2, 3)))):
             return True
     return False
 
 
-def hazard_close(frame):
+def hazard_close(frame, pitch=None):
     # Light-blue blocks are less saturated than the blue floor at the same lighting.
     # Inspect the forward corridor, including both sides of the open guides.
     for blob in frame.find_blobs([LIGHT_BLUE], roi=(48, 112, 544, 368),
@@ -677,6 +732,13 @@ def hazard_close(frame):
         x, y, w, h = blob.rect()
         if min(w, h) < 22 or max(w, h) > 3 * min(w, h) or y + h < 230:
             continue
+        if pitch == 0:
+            if max(x-320, 320-x-w)*40 > 85*w or y+h < 310:
+                continue
+        elif pitch is not None:
+            edge = ground_mm(max(x,min(320,x+w)), y+h, pitch)
+            if edge and abs(edge[0]) > 85:
+                continue
         votes = 0
         for j in (1, 2, 3):
             for i in (1, 2, 3, 4, 5):
@@ -1227,11 +1289,37 @@ def guard_side_face(blobs):
     return None
 
 
+def deep_inspection(frame, team):
+    # Closed guard at 50 deg. This branch can confirm a probe only, never start one from SEARCH.
+    if hazard_close(frame, 50):
+        return (0,0,0,0,HAZARD,0)
+    if opponent_close(frame, team):
+        return (0,0,0,0,OPPONENT,0)
+    faces = []
+    for b in frame.find_blobs([GREEN], pixels_threshold=350, area_threshold=400):
+        x,y,w,h = b.rect()
+        if x+w <= 90 or x >= 550 or y+h < 100:
+            continue
+        faces.append(b)
+    if len(faces) > 1:
+        return (1,0,0,0,WAIT|MULTI,0)
+    if faces:
+        b = faces[0]
+        x,y,w,h = b.rect()
+        dx,dy = offset(b)
+        if (abs(dx)<=48 and -95<=dy<=90 and 140<=w<=200 and 85<=h<=155
+                and 11500<=b.pixels()<=24000 and 100*b.pixels()>=65*w*h):
+            return (1,dx,dy,b.pixels(),TARGET|SEATED|DEEP,0)
+    return (0,0,0,0,WAIT,0)
+
+
 def observe(frame, tracker, team, now, elapsed):
     if tracker.delivery_view is not None:
         return observe_delivery(frame, tracker, team)
     official = team in ZONE_COLORS
-    if official and tracker.guide_view and not tracker.looking_up and hazard_close(frame):
+    if official and tracker.deep:
+        return deep_inspection(frame, team)
+    if official and tracker.guide_view and not tracker.looking_up and hazard_close(frame, 36):
         return (0, 0, 0, 0, HAZARD, 0)
     blobs, candidates = green_blobs(frame, tracker)
     tracker.cluster_box = None
@@ -1330,10 +1418,18 @@ def observe(frame, tracker, team, now, elapsed):
             dx, dy = offset(cluster)
             pixels = cluster.pixels()
     if official:
+        # Moving gimbal has no pitch feedback in TRACK. For a visible
+        # 40 mm face estimate lateral clearance from apparent width.
+        if not tracker.guide_view and not tracker.looking_up and not warning:
+            if hazard_close(frame, 0):
+                return (0, 0, 0, 0, HAZARD, 0)
+            if flags == TARGET and tracker.locked and row_endpoint(target, candidates):
+                flags |= ROW_END
         flags |= warning
         # The bay remains observable even with the guide entirely out of frame.
         zone = observe_zone(frame, team, target.rect() if target is not None else None, tracker)
         if zone is not None:
+            flags &= ~ROW_END
             zone_dx, inside = zone
             flags |= ZONE
             if inside:
@@ -1416,7 +1512,7 @@ def run(red_zone_preview=False):
                 Display.show_image(frame)
                 continue
             for command, token in reader.feed(read()):
-                if command in ("LOOK", "GUIDE", "TRACK", "ZONE", "EMPTY", "DROP"):
+                if command in ("LOOK", "GUIDE", "DEEP", "TRACK", "ZONE", "EMPTY", "DROP"):
                     if token != session:
                         continue
                     if command in ("ZONE", "EMPTY", "DROP"):
@@ -1425,10 +1521,12 @@ def run(red_zone_preview=False):
                             tracker.zone_box = None
                         continue
                     tracker.delivery_view = None
+                    tracker.deep = False
                     if command == "TRACK":
                         tracker.guide_view = tracker.looking_up = False
                     else:
                         tracker.set_gaze(command == "LOOK")
+                        tracker.deep = command == "DEEP"
                     continue
                 if command == "STOP":
                     if token != session:

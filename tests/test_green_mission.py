@@ -66,6 +66,39 @@ class Field:
 
 
 class DistantGreenTest(unittest.TestCase):
+    def test_shopb_vision_source(self):
+        self.assertEqual(Path(m.__file__).resolve(), (FIRMWARE.parent/"k230/k230_green_mission.py").resolve())
+        self.assertFalse((FIRMWARE.parents[1]/"vision/k230/k230_green_mission.py").exists())
+
+    def test_cyan_is_not_an_opponent_floor(self):
+        for name in ("blue0", "blue69", "cyan_grid"):
+            frame = ReplayFrame(Path(__file__).parent / ("fixtures/"+name+".png"))
+            self.assertFalse(m.opponent_close(frame, "RED"))
+        self.assertEqual(m.observe(frame, m.GreenLock(), "RED", 0, operator.sub)[4], m.HAZARD)
+        self.assertTrue(m.opponent_close(Field("BLUE"), "RED"))
+
+    def test_measured_corridor_and_clipping(self):
+        self.assertIsNone(m.ground_mm(320,479,36))
+        self.assertIsNone(m.ground_mm(320,10,12))
+        self.assertGreater(abs(m.ground_mm(61,349,12)[0]),85)
+        self.assertLess(abs(m.ground_mm(353,405,12)[0]),85)
+        row = [Blob(269,261,49,49),Blob(322,261,49,49)]
+        self.assertTrue(m.row_endpoint(row[1],row))
+        self.assertFalse(m.row_endpoint(row[1],row+[Blob(375,261,49,49)]))
+        self.assertFalse(m.row_endpoint(row[1],[row[1],Blob(110,261,49,49)]))
+
+    def test_deep_recheck_requires_unique_face(self):
+        frame = ReplayFrame(Path(__file__).parent/"fixtures/deep_single.png")
+        lock = m.GreenLock()
+        lock.deep = True
+        self.assertEqual(m.observe(frame,lock,"RED",0,operator.sub)[4], m.DEEP|m.TARGET|m.SEATED)
+        lock.set_gaze(True)
+        self.assertFalse(lock.deep)
+        field = Field("RED", None)
+        field.find_blobs = lambda t, **kw: [Blob(160,155,155,105),Blob(315,155,155,105)] if t==[m.GREEN] else []
+        self.assertEqual(m.deep_inspection(field,"RED")[4],m.WAIT|m.MULTI)
+
+
     def test_partial_top_edge_is_not_a_second_face(self):
         face = Blob(219,309,153,101,13738)
         self.assertTrue(m.in_guide(face,[face,Blob(255,226,59,2,60)],False,m.OPEN_GUIDE_ROI,True))
@@ -875,7 +908,10 @@ class TripTest(unittest.TestCase):
             wire = m.mission_frame(self.session, self.seq, obs, view).strip()
             self.seq = (self.seq + 1) % 10000
         print(ms, delta, yaw, cmd, wire.strip(), file=self.proc.stdin, flush=True)
-        state = self.proc.stdout.readline().split()
+        line, recheck, reason = self.proc.stdout.readline().rstrip("\n").split("|", 2)
+        self.hold_recheck = bool(int(recheck))
+        self.hold_reason = reason
+        state = line.split()
         self.assertGreaterEqual(len(state), 19)
         self.mode, self.step = state[:2]
         self.v, self.w, self.claw, self.pitch = map(int, state[2:6])
@@ -893,7 +929,7 @@ class TripTest(unittest.TestCase):
                 self.assertEqual(token, self.session)
                 self.camera_view = self.bay_command = command
                 return self.step
-            if command in ("LOOK", "GUIDE", "TRACK"):
+            if command in ("LOOK", "GUIDE", "DEEP", "TRACK"):
                 self.assertEqual(token, self.session)
                 self.gaze = command
                 return self.step
@@ -3151,6 +3187,8 @@ class TripTest(unittest.TestCase):
         self.expire_near_lock()
         for _ in range(14):
             self.assertEqual(self.send(LOST, ms=160), "HOLD")
+            self.assertTrue(self.hold_recheck)
+            self.assertTrue(self.hold_reason)
             self.stop_check()
         self.assertEqual(self.send(LOST, ms=160), "RETRY")
         self.stop_check()
@@ -3316,6 +3354,8 @@ class TripTest(unittest.TestCase):
         self.send(OPPONENT)
         self.recover_to_search()
         self.assertEqual(self.send(OPPONENT),"HOLD")
+        self.assertFalse(self.hold_recheck)
+        self.assertIn("repeated opponent", self.hold_reason)
         self.stop_check()
 
     def test_complete_and_stop(self):

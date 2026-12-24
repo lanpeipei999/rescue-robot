@@ -26,8 +26,15 @@ enum {
 };
 #include "drv_servo.c"
 
+static char hold_reason[128];
+static int next_reason;
 static void dbg_puts(const char *s)
 {
+    if (next_reason) {
+        snprintf(hold_reason, sizeof hold_reason, "%s", s);
+        next_reason = 0;
+    }
+    if (!strcmp(s, "[HOLD] ") || !strcmp(s, "[RECHECK] ")) next_reason = 1;
     if (!strcmp(s, "retry limit")) retry_limit++;
 }
 static void dbg_put_i32(int32_t x) { (void)x; }
@@ -158,13 +165,15 @@ int main(void)
             if (mission_get_ctx()->mode == MODE_IDLE) mission_idle_leds(tick / 10U);
         }
         reply[strcspn(reply, "\n")] = 0;
-        printf("%s %s %d %d %u %u %d %d %d %d %u %d %d %d %d %d %u %u %u %s\n",
+        printf("%s %s %d %d %u %u %d %d %d %d %u %d %d %d %d %d %u %u %u %s|%d|%s\n",
                mission_mode_name(mission_get_ctx()->mode), mission_step_name(),
                linear, turn, g_servo.claw_tgt, g_servo.gimbal_tgt, yaw, zero_count, heading_goal,
                beep, mission_delivered(), retry_limit, beep_count, leds,
                mission_get_ctx()->team, chassis.fault_wheel,
                tick - mission_get_ctx()->mission_start_ms,
-               TIM9->CCR1, TIM9->CCR2, reply);
+               TIM9->CCR1, TIM9->CCR2, reply,
+               g_app.mstep == MS_HOLD && step_ctx.hold_recheck,
+               g_app.mstep == MS_HOLD ? hold_reason : "");
         fflush(stdout);
     }
     return 0;

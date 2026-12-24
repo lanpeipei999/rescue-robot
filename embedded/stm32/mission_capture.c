@@ -58,17 +58,72 @@ static int confirm_multi(const mission_vision_t *v, int new_frame)
     return 1;
 }
 
+#ifdef SHOPB_ROW_BENCH
+/* One diagonal shift, short wing push, back off and reacquire.
+ * These distances must be calibrated before enabling on hardware. */
+static void flank_row(const mission_vision_t *v, uint32_t age)
+{
+    mission_capture_t *c = &stage.capture;
+    int32_t outbound = c->row_heading + c->row_side * 450;
+    int32_t mm = chassis_get_odom_mm();
+    if (age >= 12000U || mm < -380 || mm > 620 || servo_get_claw_us() != CLAW_OPEN_US) {
+        chassis_stop();
+        start_search();
+        return;
+    }
+    if (hal_millis() - v->rx_tick_ms >= PUSH_FRAME_MS) {
+        chassis_stop();
+        return;
+    }
+    switch (c->row_phase) {
+    case 1:
+        if (!chassis_turn_to_yaw(outbound)) return;
+        break;
+    case 2:
+        if (mm < c->row_shift) { chassis_drive_heading(45, outbound); return; }
+        break;
+    case 3:
+        if (!chassis_turn_to_yaw(c->row_heading)) return;
+        break;
+    case 4:
+        if (mm < 610 - c->row_shift * 71 / 100) { chassis_drive_heading(46, c->row_heading); return; }
+        break;
+    case 5:
+        if (mm > -315) { chassis_drive_heading(-45, c->row_heading); return; }
+        break;
+    default:
+        if (chassis_turn_to_yaw(c->row_heading - c->row_side * (c->row_shift > 110 ? 15 : 35))) start_search();
+        return;
+    }
+    chassis_stop();
+    chassis_zero_odom();
+    c->row_phase++;
+}
+#endif
+
 /* Before GUIDE, TARGET|MULTI identifies one measured face. Limit travel even across interruptions. */
 void approach(const mission_vision_t *v, int new_frame, uint32_t age)
 {
     approach_action_t *action = &stage.capture.approach;
-    approach_result_t result = approach_step(action, v, new_frame, age, g_app.team != TEAM_UNSET);
+    approach_result_t result;
+#ifdef SHOPB_ROW_BENCH
+    if (stage.capture.row_phase) {
+        flank_row(v, age);
+        return;
+    }
+#endif
+    result = approach_step(action, v, new_frame, age, g_app.team != TEAM_UNSET);
     if (action->near) trip.low_scan = 1;
     if (action->search_side) trip.search_dir = action->search_side;
     switch (result) {
     case APPROACH_SEATED:
         enter_step(MS_VERIFY_SEAT);
+#ifdef SHOPB_DEEP_BENCH
+        k230_send_cmd("DEEP", trip.session);
+        servo_set_gimbal_target(GIMBAL_DN_MAX_US);
+#else
         servo_set_gimbal_target(GIMBAL_LOOK_NEAR_US);
+#endif
         servo_set_claw_target(CLAW_ESCORT_US);
         break;
     case APPROACH_PAIR_AT_MOUTH:
@@ -171,6 +226,18 @@ void separate_blocks(const mission_vision_t *v, int new_frame, uint32_t age)
     }
 }
 
+#ifdef SHOPB_DEEP_BENCH
+#define INSPECT_US GIMBAL_DN_MAX_US
+static int inspect_seated(const mission_vision_t *v)
+{
+    return v->flags == (MV_TARGET | MV_SEATED | MV_DEEP) && v->track &&
+           servo_get_gimbal_us() == INSPECT_US && servo_get_claw_us() == CLAW_ESCORT_US;
+}
+#else
+#define INSPECT_US GIMBAL_LOOK_NEAR_US
+#define inspect_seated seated
+#endif
+
 void check_seat(const mission_vision_t *v, int new_frame, uint32_t age)
 {
     chassis_stop();
@@ -179,7 +246,7 @@ void check_seat(const mission_vision_t *v, int new_frame, uint32_t age)
         return;
     }
     if (age < 800U || servo_get_claw_us() != CLAW_ESCORT_US ||
-        servo_get_gimbal_us() != GIMBAL_LOOK_NEAR_US || !new_frame) return;
+        servo_get_gimbal_us() != INSPECT_US || !new_frame) return;
     if (hal_millis() - v->rx_tick_ms >= PUSH_FRAME_MS) {
         step_ctx.evidence = step_ctx.multi_frames = stage.capture.lost = 0;
         return;
@@ -196,7 +263,7 @@ void check_seat(const mission_vision_t *v, int new_frame, uint32_t age)
             return;
         }
     } else stage.capture.lost = 0;
-    if (!seated(v)) {
+    if (!inspect_seated(v)) {
         step_ctx.evidence = 0U;
         return;
     }
@@ -221,7 +288,11 @@ static int probe_geometry(const mission_vision_t *v)
            !(v->flags & (MV_WAIT | MV_MULTI | MV_OPPONENT)) &&
            servo_get_gimbal_us() >= MOUTH_MIN_PITCH_US &&
            servo_get_claw_us() == CLAW_ESCORT_US &&
+#ifdef SHOPB_DEEP_BENCH
+           inspect_seated(v) && magnitude(v->dy - stage.capture.ref_dy) <= 70 &&
+#else
            guide_alignment(v, g_app.team != TEAM_UNSET) && v->dy > 0 &&
+#endif
            v->pixels >= VISION_CLOSE_AREA_PX &&
            magnitude(v->dx - stage.capture.ref_dx) <= 55 &&
            /* A cube starting high in the open mouth can slide onto the push plate
@@ -241,8 +312,11 @@ void probe(const mission_vision_t *v, int new_frame, uint32_t age)
                   stage.capture.ref_dy >= 95 && stage.capture.ref_dy <= 125 &&
                   magnitude(stage.capture.ref_dx) <= 35;
     int moving = chassis_get_odom_mm() < (compact ? 16 : PROBE_MM);
-    int strict = seated(v);
+    int strict = inspect_seated(v);
     int i;
+#ifdef SHOPB_DEEP_BENCH
+    moving = chassis_get_odom_mm() < 16;
+#endif
     if (age > 2500U) {
         recheck_jam("probe timeout");
         return;

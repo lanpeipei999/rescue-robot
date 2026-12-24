@@ -367,6 +367,12 @@ static void step_auto_mission(void)
     if (v->flags & MV_HAZARD) {
         if (g_app.mstep == MS_HOLD) chassis_stop();
         else if (bay_travel()) hold_capture("hazard at bay");
+        else if (g_app.mstep == MS_SEARCH_GREEN && servo_get_claw_us() == CLAW_OPEN_US) {
+            /* Do not back up and drive forward repeatedly when sweeping past cyan. */
+            if (age >= SEARCH_LIMIT_MS) hold_capture("hazard blocks search");
+            else if (now - v->rx_tick_ms >= PUSH_FRAME_MS) chassis_stop();
+            else chassis_set_vw(0, trip.search_dir * SCAN_RPM);
+        }
         else relocate("hazard ahead");
         return;
     }

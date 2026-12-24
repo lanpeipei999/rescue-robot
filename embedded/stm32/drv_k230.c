@@ -152,8 +152,16 @@ static void accept_mission(const int32_t *fields)
         if (delta == 0 || delta >= 5000) return;
     }
     if (track != 0 && track != 1) return;
+#ifdef SHOPB_DEEP_BENCH
+    if (flags & MV_DEEP) {
+        if (flags != (MV_TARGET | MV_SEATED | MV_DEEP) || view != MV_VIEW_TRACK ||
+            dx < -48 || dx > 48 || dy < -95 || dy > 90 || pixels < 11500 || pixels > 24000) return;
+    } else
+#endif
     if (flags & ~(MV_TARGET | MV_SEATED | MV_ZONE | MV_INSIDE | MV_WAIT | MV_OPPONENT | MV_MULTI | MV_CLUSTER | MV_ENTRY |
-                  MV_ZONE_NEAR | MV_MOUTH_EMPTY | MV_ZONE_CLEAR | MV_DROP_OK | MV_HAZARD)) return;
+                  MV_ZONE_NEAR | MV_MOUTH_EMPTY | MV_ZONE_CLEAR | MV_DROP_OK | MV_HAZARD | MV_ROW_END)) return;
+    if ((flags & MV_ROW_END) && (flags != (MV_TARGET | MV_ROW_END) ||
+        view != MV_VIEW_TRACK || dx < -80 || dx > 80 || (dx > -16 && dx < 16))) return;
     if (view != MV_VIEW_TRACK) {
         int32_t allowed = MV_OPPONENT | MV_HAZARD;
         if (view == MV_VIEW_ZONE) allowed |= MV_ZONE | MV_ZONE_NEAR | MV_ZONE_CLEAR;

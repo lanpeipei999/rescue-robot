@@ -1,0 +1,20 @@
+﻿场景,数量,行间距mm,初始偏航度,摩擦,结论,结束秒,固件末态,计数,完整入格编号从0开始,试推最大框角度,闭框最大颗数,浅蓝最大位移mm,车体碰栏,原因
+ReviewGrid,20,,0,0.4,TIMEOUT,65.0,BREAK_CLUSTER,0,[],0,0,0.0,False,65 s
+ReviewGripHigh,1,,0,0.44,DONE,34.0,DONE,1,[0],0.0,1,0,False,
+ReviewGripLow,1,,0,0.36,DONE,33.9,DONE,1,[0],0.0,1,0,False,
+ReviewMinus3,1,,-3,0.4,DONE,34.0,DONE,1,[0],0.0,1,0,False,
+ReviewNominal,1,,0,0.4,DONE,33.9,DONE,1,[0],0.0,1,0,False,
+ReviewPair,2,43,0,0.4,DONE,44.1,DONE,1,[0],0.0,1,0,False,
+ReviewPlus3,1,,3,0.4,DONE,34.0,DONE,1,[0],0.0,1,0,False,
+ReviewSpaced,3,135,0,0.4,DONE,33.8,DONE,1,[1],0.0,1,0,False,
+ReviewStress2_0,2,42,0,0.4,DONE,44.1,DONE,1,[0],0.0,1,0,False,
+ReviewStress2_1,2,44,0,0.4,TIMEOUT,65.0,SEARCH,0,[],0,0,0,False,65 s
+ReviewStress2_2,2,43,1,0.4,TIMEOUT,65.0,BREAK_CLUSTER,0,[],0,0,0,False,65 s
+ReviewStress2_3,2,43,-1,0.4,HOLD,29.6,HOLD,0,[],22.7,0,0,False,guard contents uncertain
+ReviewStress3_0,3,42,0,0.4,TIMEOUT,65.0,SEARCH,0,[],0,1,0,False,65 s
+ReviewStress3_1,3,44,0,0.4,TIMEOUT,65.0,APPROACH,0,[],0,1,0,False,65 s
+ReviewStress3_2,3,43,1,0.4,TIMEOUT,65.0,APPROACH,0,[],0,0,0,False,65 s
+ReviewStress3_3,3,43,-1,0.4,TIMEOUT,65.0,APPROACH,0,[],0,1,0,False,65 s
+ReviewTriple,3,43,0,0.4,DONE,44.1,DONE,1,[0],0.0,1,0,False,
+ReviewYawLeft,1,,1,0.4,DONE,34.5,DONE,1,[0],0.0,1,0,False,
+ReviewYawRight,1,,-1,0.4,DONE,34.2,DONE,1,[0],0.0,1,0,False,

@@ -1,4 +1,4 @@
-"""CanMV red first-trip adapter. No hardware operations at import time."""
+"""CanMV red first-trip adapter. Deploy with embedded/k230/k230_green_mission.py beside this file."""
 from k230_detector import Detector
 from k230_green_mission import CommandReader, mission_frame
 def red_zone(planar):

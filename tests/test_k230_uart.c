@@ -194,6 +194,28 @@ static void test_bay_view_identity(void)
     assert(m->ok_cnt == 3 && m->view == MV_VIEW_DROP && m->flags == (MV_ZONE | MV_DROP_OK));
 }
 
+static void test_shopb_views(void)
+{
+    const mission_vision_t *m = k230_get_mission();
+    k230_begin_mission(27);
+    frame("M,27,0,1,0,40,2500,131073,0");
+    frame("M,27,0,1,25,40,2500,131075,0");
+    frame("M,27,0,1,25,40,2500,163841,0");
+    assert(!m->ok_cnt);
+    frame("M,27,0,1,25,40,2500,131073,0");
+    assert(m->ok_cnt == 1 && m->flags == (MV_ROW_END | MV_TARGET));
+    frame("M,27,1,1,0,-40,15000,262145,0");
+    frame("M,27,1,1,0,-40,15000,294915,0");
+    frame("M,27,1,1,0,-40,220,262147,0");
+    assert(m->ok_cnt == 1);
+    frame("M,27,1,1,0,-40,15000,262147,0");
+#ifdef SHOPB_DEEP_BENCH
+    assert(m->ok_cnt == 2 && m->flags == (MV_DEEP | MV_TARGET | MV_SEATED));
+#else
+    assert(m->ok_cnt == 1);
+#endif
+}
+
 int main(void)
 {
     k230_init();
@@ -204,6 +226,7 @@ int main(void)
     test_rejected_frames();
     test_bay_frames();
     test_bay_view_identity();
+    test_shopb_views();
     puts("PASS K230 UART: legacy ACK, session, sequence, bounds, invalid flags and resync");
     return 0;
 }

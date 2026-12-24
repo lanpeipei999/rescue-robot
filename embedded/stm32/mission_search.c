@@ -213,6 +213,19 @@ void search_green(const mission_vision_t *v, int new_frame, uint32_t age)
         remember_search_side(v->dx);
         enter_step(MS_ALIGN_APPROACH);
         approach_start(&stage.capture.approach);
+#ifdef SHOPB_ROW_BENCH
+        if ((v->flags & MV_ROW_END) && !trip.row_tried && g_app.team != TEAM_UNSET &&
+            servo_get_gimbal_us() == GIMBAL_HOME_US && imu_get_state()->online) {
+            trip.row_tried = 1;
+            stage.capture.row_phase = 1;
+            stage.capture.row_side = v->dx > 0 ? -1 : 1;
+            stage.capture.row_heading = imu_get_yaw_tdeg();
+            /* dx at 12 deg corresponds to about 0.83 mm/px here.
+             * 45 degree diagonal to place the short wing against the end. */
+            stage.capture.row_shift = (magnitude(v->dx) * 83 / 100 + (magnitude(v->dx) > 40 ? 48 : 43)) * 141 / 100;
+            chassis_zero_odom();
+        }
+#endif
         break;
     case SCAN_CLUSTER:
         /* Heading and image centre approximate the last push corridor. */

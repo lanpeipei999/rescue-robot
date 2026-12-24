@@ -28,6 +28,12 @@ def build_harness(work, source, extra=(), defines=()):
 
 
 class K230ProtocolTest(unittest.TestCase):
+    def test_deep_bench_protocol(self):
+        with tempfile.TemporaryDirectory() as temporary_dir:
+            work = Path(temporary_dir)
+            program = build_harness(work, "test_k230_uart.c", defines=("SHOPB_DEEP_BENCH",))
+            subprocess.run([str(program)], cwd=work, check=True, timeout=10)
+
     def test_uart_driver(self):
         with tempfile.TemporaryDirectory() as temporary_dir:
             work = Path(temporary_dir)

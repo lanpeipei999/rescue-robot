@@ -42,7 +42,7 @@ typedef struct {
     int32_t session, seq;
     uint32_t count, last_cmd_ms, link_lost_ms, last_motion_ms, delivered_cnt;
     int link_paused;
-    int wheel_faults, healthy_ticks, search_warnings;
+    int wheel_faults, healthy_ticks, search_warnings, row_tried;
     uint32_t retries, claw_jams;
     int search_dir, low_scan, dipped, nudged, cluster_breaks, pair_attempts, local_relooks;
     int32_t nudge_yaw_tdeg;
@@ -67,6 +67,8 @@ typedef struct {
 typedef struct {
     approach_action_t approach;
     int lost, separated, check_phase, probe_weak;
+    int row_phase, row_side, row_shift;
+    int32_t row_heading;
     enum { PAIR_BACK, PAIR_TURN, PAIR_PUSH } pair_phase;
     int32_t ref_dx, ref_dy, ref_pixels;
 } mission_capture_t;

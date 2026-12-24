@@ -29,7 +29,9 @@ enum {
     MV_MOUTH_EMPTY = 2048,
     MV_ZONE_CLEAR = 4096,
     MV_DROP_OK = 8192,
-    MV_HAZARD = 16384
+    MV_HAZARD = 16384,
+    MV_DEEP = 262144,
+    MV_ROW_END = 131072 /* signed dx identifies outer face, TRACK only */
 };
 
 /* Bits 15 and 16 identify the producing bay view. Obstacles and empty

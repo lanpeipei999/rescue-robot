@@ -1,0 +1,1 @@
+{"key": "ReviewGrid", "spacing": 43, "reported": 0, "first_center_mm": [129.75, -1200.75, 20.0], "off": 60, "tilt": 12, "near": 36, "count": 20, "fr": 0.4, "yaw0": 0, "audit": [], "max_probe_angle": 0, "max_closed": 0, "danger": 0.0, "contact": false, "delivery": [], "final": "TIMEOUT", "last_step": "BREAK_CLUSTER", "reason": "65 s", "holds": [], "t": 65.0}

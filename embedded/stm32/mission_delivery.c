@@ -47,6 +47,12 @@ void delivery_begin(void)
     stage.delivery.delivery_start_ms = hal_millis();
     stage.delivery.scan_start_yaw = imu_get_yaw_tdeg();
     trip.search_warnings = 0;
+#ifdef SHOPB_ROW_BENCH
+    if (trip.row_tried == 1) {
+        chassis_zero_odom();
+        stage.delivery.return_yaw_tdeg = imu_get_yaw_tdeg();
+    }
+#endif
     if (g_app.team != TEAM_UNSET) set_gaze(GIMBAL_LOOK_FAR_US);
 }
 
@@ -204,6 +210,26 @@ static void visual_delivery(const mission_vision_t *v, int new_frame)
     int near_view = stage.delivery.view.gaze_us == GIMBAL_LOOK_NEAR_US;
 
     if (g_app.mstep == MS_FIND_ZONE) {
+#ifdef SHOPB_ROW_BENCH
+        /* Clear the neighbours before swinging the closed guard around. */
+        if (trip.row_tried == 1) {
+            if (now - stage.delivery.delivery_start_ms > 2600U || chassis_get_odom_mm() > 10) {
+                hold_capture("row retreat failed");
+                return;
+            }
+            if (chassis_get_odom_mm() > -240) {
+                if (now - v->rx_tick_ms >= PUSH_FRAME_MS) chassis_stop();
+                else chassis_drive_heading(-42, stage.delivery.return_yaw_tdeg);
+                return;
+            }
+            chassis_stop();
+            trip.row_tried = 2;
+            stage.delivery.scan_start_yaw = imu_get_yaw_tdeg();
+            stage.delivery.delivery_start_ms = now;
+            set_gaze(GIMBAL_LOOK_FAR_US);
+            return;
+        }
+#endif
         /* Continuous IMU yaw. Do not orbit with a captured block indefinitely. */
         if (!near_view && magnitude(imu_get_yaw_tdeg() - stage.delivery.scan_start_yaw) >= 3600) {
             hold_capture("bay unseen after full sweep");
