@@ -18,7 +18,8 @@ rng=random.Random(42)
 images=sorted(P('data/images/train').glob('*.png'))
 calib=rng.sample(images,16)
 if len(sys.argv)>1:
-    calib=rng.sample(images,8)+rng.sample(sorted(P('runs/local/refine/images/train').glob('*.png')),8)
+    name='turn' if P(sys.argv[1]).stem=='turn' else 'refine'
+    calib=rng.sample(images,8)+rng.sample(sorted(P(f'runs/local/{name}/images/train').glob('*.png')),8)
 q.set_tensor_data([[sample(p) for p in calib]])
 c.use_ptq(q);c.compile();P(sys.argv[2] if len(sys.argv)>2 else 'rescue.kmodel').write_bytes(c.gencode_tobytes())
 print('done')

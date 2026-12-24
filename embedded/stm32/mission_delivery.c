@@ -70,7 +70,20 @@ int delivery_ready(const mission_vision_t *v, int new_frame)
 {
     int direct = g_app.team == TEAM_UNSET && g_app.mstep == MS_ESCORT_PUSH;
     uint32_t drop_limit = g_app.mstep == MS_FIND_ZONE ? 12U : (uint32_t)DROP_FRAMES;
-    if (!seated(v)) {
+    int side_seat = g_app.mstep == MS_FIND_ZONE && g_app.team != TEAM_UNSET &&
+        servo_get_claw_us() == CLAW_ESCORT_US && servo_get_gimbal_us() == GIMBAL_LOOK_NEAR_US &&
+        v->track == 1 && v->flags == (MV_TARGET | MV_SEATED) &&
+        magnitude(v->dx) >= 145 && magnitude(v->dx) <= 205 && v->dy >= 100 &&
+        v->pixels >= 21000 && v->pixels <= 51000;
+    if (g_app.mstep == MS_FIND_ZONE && new_frame && (side_seat || seated(v))) {
+        if (step_ctx.evidence && magnitude(v->dx - stage.delivery.ref_dx) > 48) {
+            step_ctx.evidence = 0U;
+            if (++step_ctx.misses >= drop_limit) hold_capture("guard target unstable");
+            return 0;
+        }
+        stage.delivery.ref_dx = v->dx;
+    }
+    if (!seated(v) && !side_seat) {
         if (direct && stable_escort_target(v)) return 1;
         stage.delivery.escort_samples = 0;
         chassis_stop();
@@ -91,7 +104,7 @@ int delivery_ready(const mission_vision_t *v, int new_frame)
         stage.delivery.seat_ms = v->rx_tick_ms;
         stage.delivery.seat_mm = chassis_get_odom_mm();
     }
-    step_ctx.misses = 0U;
+    if (g_app.mstep != MS_FIND_ZONE) step_ctx.misses = 0U;
     return 1;
 }
 

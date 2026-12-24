@@ -9,10 +9,10 @@ import cv2
 from two import scene
 from rig import *
 from PIL import Image,ImageDraw,ImageFont
-def run(key,tilt=12,off=60,fr=.4,yaw0=0,count=20,near=36):
+def run(key,tilt=12,off=60,fr=.4,yaw0=0,count=20,near=36,spacing=43,overlay=True):
  pts,want,x,y=scene('grid1',.5,off)
  if count<20:
-  pts=[(x+(i-(count-1)/2)*43,y-120,'green',0) for i in range(count)]
+  pts=[(x+(i-(count-1)/2)*spacing,y-120,'green',0) for i in range(count)]
  M,d,n=make(pts,mu=fr);q=d.qpos
  q[0]=x/1000;q[1]=(y+310)/1000;q[3:7]=[-sin(radians(yaw0)/2),0,0,cos(radians(yaw0)/2)];q[11]=radians(106)
  M.vis.map.znear=.001;M.geom('ground').size[:]=[4,4,.1]
@@ -32,7 +32,7 @@ def run(key,tilt=12,off=60,fr=.4,yaw0=0,count=20,near=36):
    cam.pos[:]=d.xpos[1]+R@np.array([0,-.051+.00606*cos(p)+.05397*sin(p),.102-.00606*sin(p)+.05397*cos(p)])
    cam.forward[:]=R@[0,cos(p),-sin(p)];cam.up[:]=R@[0,sin(p),cos(p)]
    cam.frustum_bottom=-cam.frustum_near*240/560;cam.frustum_top=-cam.frustum_bottom
-  rgb=rend.render();boxes=detect(rgb)
+  rgb=rend.render();boxes=detect(rgb) if overlay and j%2==0 else []
   frame=ReplayFrame.__new__(ReplayFrame)
   frame.bgr=cv2.cvtColor(rgb,cv2.COLOR_RGB2BGR)
   frame.lab=cv2.cvtColor(frame.bgr,cv2.COLOR_BGR2LAB)
@@ -40,6 +40,8 @@ def run(key,tilt=12,off=60,fr=.4,yaw0=0,count=20,near=36):
    token=test.session;lock=m.GreenLock(checking=test.team.startswith('CHECK'))
   lock.delivery_view=test.camera_view
   obs=m.observe(frame,lock,'RED',j*100,operator.sub)
+  if j in (52,60,160,170,240,310) or test.camera_view=='DROP':
+   Image.fromarray(rgb).save(out/f'{key}_raw{j}.png')
   # Detection overlays are diagnostic only. Control uses observe() above.
   rgb=annotate(rgb,boxes)
   if j in (0,50,65,75,135): Image.fromarray(rgb).save(out/f'{key}_{j}.png')
@@ -68,23 +70,24 @@ def run(key,tilt=12,off=60,fr=.4,yaw0=0,count=20,near=36):
      d.qfrc_applied[6+ii]=max(-.056875,min(.056875,.031*(vel-d.qvel[6+ii])))
     d.qfrc_applied[10]=max(-.15,min(.15,3*(goal-q[11])-.045*d.qvel[10]+.0318*cos(q[11])))
     mj.mj_step(M,d)
-    if test.step in ('ESCORT','RELEASE','VERIFY') and not contact:
+    if not contact:
      for cc in d.contact:
       names=[M.geom(int(gid)).name for gid in cc.geom]
       if any(h in ['rail','wall','rightwall','divider','rear'] for h in names) and not any(h.startswith('cube') for h in names):contact=names;break
  loc=[(d.xpos[M.body('b'+str(i)).id]-d.xpos[1])@d.xmat[1].reshape(3,3)*1000 for i in range(n)]
+ print('world',key,(d.xpos[M.body('b0').id]*1000).round(1),flush=True)
  print('FINAL',key,[(i,v.round(1).tolist()) for i,v in enumerate(loc) if abs(v[0])<58 and 0<v[1]<145],flush=True)
  delivery=[]
  for i in range(min(8,n)):
   b=M.body('b'+str(i)).id;c=d.xpos[b]*1000;w=np.abs(d.xmat[b].reshape(3,3)).sum(1)*20
-  if c[1]-w[1]>30 and c[1]+w[1]<330 and c[0]-w[0]>-150 and c[0]+w[0]<140:delivery.append(i)
- (out/f'{key}.json').write_text(json.dumps(dict(key=key,off=off,tilt=tilt,near=near,count=count,fr=fr,yaw0=yaw0,audit=audit,danger=round(danger,1),contact=contact,delivery=delivery,final=test.step,t=j/10)))
+  if abs(c[2]-20)<2 and c[1]-w[1]>30 and c[1]+w[1]<300 and c[0]-w[0]>-150 and c[0]+w[0]<140:delivery.append(i)
+ (out/f'{key}.json').write_text(json.dumps(dict(key=key,spacing=spacing,reported=test.delivered,first_center_mm=(d.xpos[M.body('b0').id]*1000).round(2).tolist(),off=off,tilt=tilt,near=near,count=count,fr=fr,yaw0=yaw0,audit=audit,danger=round(danger,1),contact=contact,delivery=delivery,final=test.step,t=j/10)))
  test.send(cmd='0',ms=20)
  assert (test.v,test.w)==(0,0)
  rend.close();test.doCleanups()
  with open(out/f'闭环{key}.csv','w',encoding='utf-8-sig',newline='') as fp:
   w=csv.writer(fp);w.writerow(['秒','状态','v','w','俯仰us','爪us','俯角','框角','跟踪','dx','dy','像素','flags','区偏差','x','y','yaw','送达']);w.writerows(history)
- frames[0].save(out/f'闭环{key}.gif',save_all=True,append_images=frames[1:],duration=150,loop=0)
+ frames[0].save(out/f'闭环{key}.gif',save_all=True,append_images=frames[1:],duration=200,loop=0)
  print(key,collections.Counter(z[1] for z in history),history[-1],flush=True)
 if __name__=='__main__':
  for n in (1,2,3,20):run('ShopB'+str(n),count=n)

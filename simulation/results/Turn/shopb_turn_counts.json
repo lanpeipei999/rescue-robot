@@ -1,0 +1,58 @@
+{
+  "visible0": {
+    "images": 75,
+    "correct": 75,
+    "single": 0,
+    "multi": 0,
+    "empty": 75
+  },
+  "placed0": {
+    "images": 72,
+    "correct": 72,
+    "single": 0,
+    "multi": 0,
+    "empty": 72
+  },
+  "visible1": {
+    "images": 74,
+    "correct": 74,
+    "single": 74,
+    "multi": 0,
+    "empty": 0
+  },
+  "placed1": {
+    "images": 72,
+    "correct": 72,
+    "single": 72,
+    "multi": 0,
+    "empty": 0
+  },
+  "visible2": {
+    "images": 69,
+    "correct": 68,
+    "single": 0,
+    "multi": 69,
+    "empty": 0
+  },
+  "placed2": {
+    "images": 72,
+    "correct": 68,
+    "single": 0,
+    "multi": 69,
+    "empty": 3
+  },
+  "visible3": {
+    "images": 70,
+    "correct": 68,
+    "single": 0,
+    "multi": 70,
+    "empty": 0
+  },
+  "placed3": {
+    "images": 72,
+    "correct": 68,
+    "single": 2,
+    "multi": 70,
+    "empty": 0
+  }
+}

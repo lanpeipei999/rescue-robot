@@ -33,7 +33,7 @@ HAZARD = 16384
 DELIVERY_VIEW_BITS = {"ZONE": 32768, "EMPTY": 65536, "DROP": 98304}
 # Material-bay bottom in the 1900 us field replay: 268 at A-50 mm,
 # 339-340 at A, and 358 at A+20 mm.
-ZONE_FRONT_TRIGGER_Y = 339
+ZONE_FRONT_TRIGGER_Y = 315
 # Red-bay calibration at 1900 us. Image coordinates start at zero.
 RED_ZONE_GATE_Y = 76
 RED_ZONE_GATE_ROWS = 9
@@ -240,7 +240,8 @@ def in_guide(blob, blobs, carrying=False, mouth_roi=GUIDE_ROI, open_guide=False)
         # Never hide a second substantial component or an offset neighbour.
         if (shopb_face(blob) and oh <= 3 and other.pixels() <= 160 and
                 x <= ox and ox+ow <= x+width and 40 <= y-oy <= 110 and
-                ow*4 >= width*3 and abs(ox+ow//2 - x-width//2) <= 5):
+                ((ow*4 >= width*3 and abs(ox+ow//2 - x-width//2) <= 5) or
+                 (oh <= 2 and ow <= other.pixels() <= ow+2))):
             continue
         # Thin reflections along the rail on the target edge.
         if (ow <= 10 and oh <= 26 and other.pixels() <= 100 and
@@ -709,6 +710,10 @@ def zone_pair(frame, team, left, right, previous, released):
     # The divider is slanted in perspective, so the two rectangular boxes
     # can overlap in x. Check for paint, divider, paint on each image row.
     margin = max(8, min(32, min(w, a) // 6))
+    if clipped and (previous is not None or released):
+        # Perspective spreads the near end of the divider beyond the
+        # bounding boxes when the right floor is partly out of view.
+        margin = max(margin, min(100, w // 4))
     inner_left, inner_right = x + w, u
     if abs(inner_left - inner_right) > min(w, a) + margin:
         return False
@@ -824,10 +829,11 @@ def observe_zone(frame, team, box, tracker):
         x, y, w, h = blob.rect()
         if y <= 1 or y + h >= HEIGHT - 1:
             continue
-        # Thin far-floor strips can steer only during LOOK. The pair,
+        # Thin far-floor strips can steer in LOOK and distant ZONE. The pair,
         # divider and purple rail tests still apply. Never authorize a
         # crossing, a release or a score from this relaxed aspect ratio.
-        far = tracker.looking_up and not tracker.delivery_view and h >= 6 and w >= 80
+        far = ((tracker.looking_up and not tracker.delivery_view) or
+               (tracker.delivery_view == "ZONE" and tracker.carrying and y+h < 200)) and h >= 6 and w >= 80
         if ((22 if far else 9) * h < w or (5 * h > 6 * w and x > 1 and x + w < WIDTH - 1)
                 or 5 * blob.pixels() < 2 * w * h):
             continue
@@ -1206,6 +1212,21 @@ def observe_delivery(frame, tracker, team):
     return (0, 0, 0, 0, flags, zone[0])
 
 
+def guard_side_face(blobs):
+    # Only after a confirmed probe and LOOK -> GUIDE. A seated cube can
+    # slide against either arm, below the old open-guide rectangle.
+    close = [b for b in blobs if b.pixels() >= 400 and b.rect()[1]+b.rect()[3] >= 205]
+    if len(close) != 1:
+        return None
+    face = close[0]
+    x,y,w,h = face.rect()
+    if (160 <= w <= 265 and 115 <= h <= 255 and y+h >= HEIGHT-12
+            and 145 <= abs(x+w//2-320) <= 205 and x>0 and x+w<WIDTH
+            and 21000 <= face.pixels() <= 51000 and 100*face.pixels() >= 68*w*h):
+        return face
+    return None
+
+
 def observe(frame, tracker, team, now, elapsed):
     if tracker.delivery_view is not None:
         return observe_delivery(frame, tracker, team)
@@ -1215,6 +1236,12 @@ def observe(frame, tracker, team, now, elapsed):
     blobs, candidates = green_blobs(frame, tracker)
     tracker.cluster_box = None
     warning = OPPONENT if official and opponent_close(frame, team) else 0
+    if (official and tracker.guide_view and tracker.carrying and not tracker.looking_up
+            and not warning and not tracker.front_pair and not tracker.front_uncertain):
+        face = guard_side_face(blobs)
+        if face is not None:
+            dx,dy=offset(face)
+            return (1,dx,dy,face.pixels(),TARGET|SEATED,0)
     if official and not tracker.locked:
         candidates = [b for b in candidates if not on_safe_floor(frame, b)]
     static_mouth = OPEN_GUIDE_ROI if official else GUIDE_ROI

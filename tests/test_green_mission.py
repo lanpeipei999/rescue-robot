@@ -66,6 +66,27 @@ class Field:
 
 
 class DistantGreenTest(unittest.TestCase):
+    def test_partial_top_edge_is_not_a_second_face(self):
+        face = Blob(219,309,153,101,13738)
+        self.assertTrue(m.in_guide(face,[face,Blob(255,226,59,2,60)],False,m.OPEN_GUIDE_ROI,True))
+        for height, pixels, expected in ((2,99,True),(2,180,False),(7,130,False)):
+            edge = Blob(263,226,98,height,pixels)
+            self.assertEqual(m.in_guide(face,[face,edge],False,m.OPEN_GUIDE_ROI,True),expected)
+
+    def test_turn_side_requires_prior_look_and_one_face(self):
+        frame = ReplayFrame(Path(__file__).parent / "fixtures/turn_side.png")
+        lock = m.GreenLock()
+        lock.set_gaze(False)
+        self.assertFalse(m.observe(frame, lock, "RED", 0, operator.sub)[4] & m.SEATED)
+        lock.set_gaze(True)
+        lock.set_gaze(False)
+        obs = m.observe(frame, lock, "RED", 100, operator.sub)
+        self.assertEqual(obs[4], m.TARGET | m.SEATED)
+        self.assertGreaterEqual(obs[1], 145)
+        side = Blob(400, 330, 200, 150)
+        self.assertIs(m.guard_side_face([side]), side)
+        self.assertIsNone(m.guard_side_face([side, Blob(60, 330, 160, 150)]))
+
     def test_shopb_compact_face_rejects_neighbour_and_clipping(self):
         face = Blob(246,294,148,99,13207)
         self.assertTrue(m.in_guide(face,[face,Blob(259,215,122,2,124)]))
@@ -3253,6 +3274,20 @@ class TripTest(unittest.TestCase):
             self.send(ms=20)
             self.stop_check()
         self.assertEqual((self.actual_claw,self.actual_pitch),(CLAW_OPEN_US,CENTER_US))
+
+    def test_shopb_side_target_must_stabilize(self):
+        self.probe()
+        self.send(SEAT,delta=24)
+        self.until(SEAT,"FIND_ZONE")
+        for _ in range(20):
+            self.send(ZONE_ONLY)
+            if self.pitch == GUIDE_US:
+                break
+        self.wait_for_guide()
+        for dx, step in ((179, "FIND_ZONE"), (-179, "FIND_ZONE"),
+                         (179, "FIND_ZONE"), (179, "FIND_ZONE"), (179, "ESCORT")):
+            self.assertEqual(self.send((1, dx, 165, 29549, 3, 0)), step)
+            self.stop_check()
 
     def test_shopb_ambiguous_after_turn_keeps_guard_down(self):
         self.probe()

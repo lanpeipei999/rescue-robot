@@ -3,7 +3,8 @@ from mathutils import Matrix,Vector,Quaternion
 from pathlib import Path as P
 from math import radians as rad
 os.chdir(P(__file__).parent)
-out=P('runs/local/blender').resolve();out.mkdir(parents=True,exist_ok=True)
+paired = os.getenv('SHOPB_RELOOK')
+out=P('runs/local/relook' if paired else 'runs/local/blender').resolve();out.mkdir(parents=True,exist_ok=True)
 for f in ['rgb','mask','raw']: (out/f).mkdir(exist_ok=True)
 b.ops.wm.read_factory_settings(use_empty=True)
 s=b.context.scene;s.render.engine='CYCLES';s.cycles.samples=2;s.cycles.max_bounces=2;s.cycles.use_denoising=False
@@ -65,7 +66,9 @@ def turn(p,a):
 s.render.use_persistent_data=True
 s.render.threads_mode='FIXED';s.render.threads=9
 import numpy as np
-for j in range(1200 if os.getenv('SHOPB_CLOSE') else 0,1500):
+post = paired or os.getenv('SHOPB_TURN')
+for j in (range(2000,3440) if post else range(1200 if os.getenv('SHOPB_CLOSE') else 0,1500)):
+ if paired and (j//4)%5 != 4:continue
  name=f"shop{j:04d}"
  dst=out/'mask'/(name+'.txt')
  if dst.exists() or (j<1200 and j%6==4):continue
@@ -85,12 +88,25 @@ for j in range(1200 if os.getenv('SHOPB_CLOSE') else 0,1500):
  if group==4:shift=rng.uniform(-.008,.008)
  spacing=rng.uniform(.041,.055) if group==3 else rng.uniform(.045,.095)
  if group==4:spacing=.042
+ if post:
+  count=(j-2000)%4
+  guard=0
+  tilt=rng.uniform(31,56)
+  if paired:tilt=50.0
+  distance=rng.uniform(.027,.067 if count==3 else .096)
+  spacing=rng.uniform(.041,.047)
+  shift=rng.uniform(-.037,.037) if count==1 else rng.uniform(-.01,.01)
+  if count==1 and j%8==1:shift=rng.choice([-.037,.037])
+  for ob,moving in parts:
+   if moving:ob.matrix_world=A
+  cam.matrix_world=A@turn((0,-.051,.102),-tilt)@Matrix.Translation((0,-.04494,.15597))@Matrix.Rotation(rad(90),4,'X')
+
  for i,o in enumerate(objects):
   o.hide_render=True
   if i<count:
    width=min(2 if group==4 else 4,count)
    x=shift+(i%width-(width-1)/2)*spacing
-   y=distance+i//4*spacing
+   y=distance+i//width*spacing
    if group==4 and i==2:x=shift
    rot=0 if spacing<.057 else rng.uniform(-35,35)
   elif i>=8 and i%4<2 and rng.random()<.55:
@@ -106,8 +122,9 @@ for j in range(1200 if os.getenv('SHOPB_CLOSE') else 0,1500):
  light.data.color=rng.choice([(1,.83,.66),(.72,.83,1),(1,1,1)])
  bg.inputs[1].default_value=rng.uniform(.18,.58)
  sink.file_slots[0].path=name+'_'
- if group==4:s.cycles.samples=5
+ if group==4:s.cycles.samples=3 if post else 5
  if j==0:b.ops.wm.save_as_mainfile(filepath=str(out/'ShopB.blend'))
+ if j==2000:b.ops.wm.save_as_mainfile(filepath=str(out/'Turn.blend'))
  render(out/'rgb'/(name+'.png'))
  exr=out/'raw'/(name+'_0001.exr')
  im=b.data.images.load(str(exr));a=np.empty(320*240*4,np.float32);im.pixels.foreach_get(a)
