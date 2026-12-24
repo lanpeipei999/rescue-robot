@@ -53,6 +53,9 @@ static void hal_led_set(uint32_t pin, int on)
     if (on) leds |= mask;
     else leds &= ~mask;
 }
+#ifdef SHOPB_CORNER_BENCH
+#include "corner.h"
+#endif
 #include "mission_core.c"
 #include "mission_search.c"
 #include "mission_capture.c"
@@ -143,6 +146,9 @@ int main(void)
         if (yaw_input != INT32_MAX) yaw = yaw_input;
         stall_claw = !strcmp(command, "STALL_CLAW");
         if (stall_claw) assert(mission_get_ctx()->mstep == MS_VERIFY_SEAT);
+#ifdef SHOPB_CORNER_BENCH
+        else if (visual_command(command)) { /* Consumed by the host controller. */ }
+#endif
         else if (!strcmp(command, "KEY1")) mission_handle_keys(1, 0);
         else if (!strcmp(command, "KEY2")) mission_handle_keys(0, 1);
         else if (!strcmp(command, "NO_IMU")) imu.online = 0;

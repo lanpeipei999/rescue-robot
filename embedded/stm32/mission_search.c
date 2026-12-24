@@ -218,6 +218,7 @@ void search_green(const mission_vision_t *v, int new_frame, uint32_t age)
         relocate("search limit");
         break;
     case SCAN_TARGET:
+        if (stage.search.mix_requested) k230_send_cmd("TRACK", trip.session);
         remember_search_side(v->dx);
         enter_step(MS_ALIGN_APPROACH);
         approach_start(&stage.capture.approach);
@@ -237,8 +238,14 @@ void search_green(const mission_vision_t *v, int new_frame, uint32_t age)
 #endif
         break;
     case SCAN_CLUSTER:
+        if ((v->flags & MV_SCATTER) && (!stage.search.mix_requested ||
+            servo_get_gimbal_us() != GIMBAL_HOME_US || !imu_get_state()->online ||
+            g_app.team == TEAM_UNSET)) {
+            hold_capture("unexpected scatter");
+            break;
+        }
         /* Heading and image centre approximate the last push corridor. */
-        if (g_app.team != TEAM_UNSET && trip.nudged && magnitude(v->dx) <= 70 &&
+        if (g_app.team != TEAM_UNSET && trip.nudged && !(v->flags & MV_SCATTER) && magnitude(v->dx) <= 70 &&
             (!imu_get_state()->online ||
              magnitude(imu_heading_error_tdeg(trip.nudge_yaw_tdeg)) <= 150)) {
             relocate("cluster still ahead");
@@ -247,6 +254,9 @@ void search_green(const mission_vision_t *v, int new_frame, uint32_t age)
         } else {
             trip.cluster_breaks++;
             stage.search.cluster_phase = CLUSTER_TRACK;
+            if (v->flags & MV_SCATTER) {
+                stage.search.cluster_phase = CUT_AIM;
+            }
             stage.search.cluster_phase_ms = hal_millis();
             stage.search.cluster_lost = 0;
             servo_set_claw_target(mission_claw_us(CLUSTER_CLAW_US));
@@ -259,6 +269,10 @@ void search_green(const mission_vision_t *v, int new_frame, uint32_t age)
         renew_session();
         break;
     case SCAN_PITCH_CHANGED:
+        if (stage.search.mix_requested) {
+            k230_send_cmd("TRACK", trip.session);
+            stage.search.mix_requested = 0;
+        }
         trip.low_scan = 1;
         break;
     case SCAN_RUNNING:
@@ -276,11 +290,75 @@ static void start_nudge(uint32_t now)
     trip.nudge_yaw_tdeg = imu_get_yaw_tdeg();
 }
 
+static void cut_phase(int phase, uint32_t now)
+{
+    chassis_stop();
+    chassis_zero_odom();
+    stage.search.cluster_phase = phase;
+    stage.search.cluster_phase_ms = now;
+}
+
+static void cut_cluster(const mission_vision_t *v, int fresh, uint32_t now, uint32_t age)
+{
+    int32_t heading = trip.nudge_yaw_tdeg;
+    if (!imu_get_state()->online || servo_get_claw_us() != CLAW_OPEN_US ||
+        now - v->rx_tick_ms >= PUSH_FRAME_MS || age > 3200U) {
+        hold_capture("scatter guard");
+        return;
+    }
+    if ((v->flags & MV_HAZARD) &&
+        (stage.search.cluster_phase == CUT_PUSH || stage.search.cluster_phase == CUT_SWEEP)) {
+        trip.nudge_yaw_tdeg = imu_get_yaw_tdeg();
+        cut_phase(CUT_BACK, now);
+        return;
+    }
+    switch (stage.search.cluster_phase) {
+    case CUT_AIM:
+        if (age > 2200U) { relocate("unstable cut target"); return; }
+        if (!fresh) return;
+        if (!(v->flags & MV_SCATTER)) { start_search(); return; }
+        if (magnitude(v->dx) > 20) {
+            chassis_set_vw(0, v->dx > 0 ? -22 : 22);
+            return;
+        }
+        stage.search.cut_sign = v->dy > 0 ? 1 : -1;
+        trip.nudge_yaw_tdeg = imu_get_yaw_tdeg();
+        trip.nudged = 1;
+        /* Close the visible range before the 210 mm spreading stroke. */
+        stage.search.cut_mm = magnitude(v->dy) * 2 + 210;
+        cut_phase(CUT_PUSH, now);
+        break;
+    case CUT_PUSH:
+        if (age >= 2600U || chassis_get_odom_mm() >= stage.search.cut_mm) cut_phase(CUT_SWEEP, now);
+        else chassis_drive_heading(90, heading);
+        break;
+    case CUT_SWEEP:
+        heading += stage.search.cut_sign * 200;
+        if (age >= 500U || stage.search.cut_sign * imu_heading_error_tdeg(heading) < 25) {
+            trip.nudge_yaw_tdeg = imu_get_yaw_tdeg();
+            cut_phase(CUT_BACK, now);
+        } else chassis_set_vw(-12, imu_heading_error_tdeg(heading)>0 ? 52 : -52);
+        break;
+    case CUT_BACK:
+        if (chassis_get_odom_mm() <= -300) cut_phase(CUT_SETTLE, now);
+        else chassis_drive_heading(-80, heading);
+        break;
+    case CUT_SETTLE:
+        if (age >= 220U) { trip.low_scan = 0; start_search(); }
+        break;
+    default: hold_capture("scatter phase"); break;
+    }
+}
+
 void break_cluster(const mission_vision_t *v, int new_frame)
 {
     uint32_t now = hal_millis();
     uint32_t phase_age = now - stage.search.cluster_phase_ms;
     uint32_t pitch;
+    if (stage.search.cluster_phase >= CUT_AIM) {
+        cut_cluster(v, new_frame, now, phase_age);
+        return;
+    }
     if (stage.search.cluster_phase == CLUSTER_TRACK) {
         if (phase_age >= CLUSTER_APPROACH_MS) {
             if (g_app.team == TEAM_UNSET && trip.nudged) local_relook();

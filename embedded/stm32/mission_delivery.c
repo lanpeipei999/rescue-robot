@@ -235,7 +235,31 @@ static void visual_delivery(const mission_vision_t *v, int new_frame)
             hold_capture("bay unseen after full sweep");
             return;
         }
+#ifdef SHOPB_CORNER_BENCH
+        /* Turning towards the bay can slide a confirmed cube against an arm.
+           Back away a few mm and pivot towards it, then require fresh evidence. */
+        if (trip.corner_pulse_ms) {
+            uint32_t elapsed = now - trip.corner_pulse_ms;
+            if (elapsed < 100U && !new_frame) return;
+            chassis_stop();
+            if (elapsed < 200U) return;
+            trip.corner_pulse_ms = 0;
+        }
+#endif
         if (settle_view(&stage.delivery.view, near_view, now, trip.session) || !new_frame) return;
+#ifdef SHOPB_CORNER_BENCH
+        if (near_view && trip.corner_tried && trip.corner_rechecks < 2 &&
+            servo_get_claw_us() == CLAW_ESCORT_US && v->track && v->flags == MV_TARGET &&
+            now - v->rx_tick_ms < PUSH_FRAME_MS && magnitude(v->dx) < 105 &&
+            v->dy >= 150 && v->dy <= 170 && v->pixels >= 25000 && v->pixels <= 33500) {
+            int turn = magnitude(v->dx) > 48 ? (v->dx > 0 ? -16 : 16) : 0;
+            trip.corner_rechecks++;
+            trip.corner_pulse_ms = now;
+            step_ctx.evidence = 0;
+            chassis_set_vw(-16, turn);
+            return;
+        }
+#endif
         if (near_view) {
             if (!(v->flags & MV_SEATED) && now - mission_view()->gaze_ms >= 400U) {
                 k230_send_cmd("GUIDE", trip.session);

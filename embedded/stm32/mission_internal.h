@@ -44,7 +44,8 @@ typedef struct {
     int link_paused;
     int wheel_faults, healthy_ticks, search_warnings, row_tried, row_attempts, guard_retries, guard_escape;
 #ifdef SHOPB_CORNER_BENCH
-    int corner_tried;
+    int corner_tried, corner_rechecks;
+    uint32_t corner_pulse_ms;
 #endif
     uint32_t retries, claw_jams;
     int search_dir, low_scan, dipped, nudged, cluster_breaks, pair_attempts, local_relooks;
@@ -62,10 +63,10 @@ typedef struct {
 
 typedef struct {
     low_scan_action_t scan;
-    enum { CLUSTER_TRACK, CLUSTER_PUSH } cluster_phase;
-    int cluster_lost;
+    enum { CLUSTER_TRACK, CLUSTER_PUSH, CUT_AIM, CUT_PUSH, CUT_SWEEP, CUT_BACK, CUT_SETTLE } cluster_phase;
+    int mix_requested, cluster_lost, cut_mm, cut_sign;
 #ifdef SHOPB_CORNER_BENCH
-    int corner_phase, corner_mm;
+    int corner_phase;
 #endif
     uint32_t cluster_phase_ms, cluster_lost_ms;
 } mission_search_t;

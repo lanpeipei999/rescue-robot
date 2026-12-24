@@ -236,6 +236,16 @@ int camera_ready(uint32_t now)
     uint32_t paused;
 
     if (!mission_is_fresh()) {
+        if (current == MS_BREAK_CLUSTER && stage.search.cluster_phase >= CUT_AIM) {
+            hold_capture("scatter camera lost");
+            return 0;
+        }
+#ifdef SHOPB_CORNER_BENCH
+        if (current == MS_BREAK_CLUSTER && stage.search.corner_phase) {
+            hold_capture("corner link lost");
+            return 0;
+        }
+#endif
         if (bay_travel()) {
             hold_capture("bay camera link lost");
             return 0;
@@ -365,51 +375,57 @@ static void step_auto_mission(void)
         return;
     }
 #if defined(SHOPB_ROW_BENCH) && defined(SHOPB_CORNER_BENCH)
-    /* A corner hint never permits forward motion while cyan is visible
-       inside the corridor. Turn away, then require fresh clearance. */
-    if (v->flags == MV_HAZARD && v->dx && g_app.mstep == MS_SEARCH_GREEN &&
-        !trip.corner_tried && g_app.team != TEAM_UNSET && imu_get_state()->online &&
-        servo_get_claw_us() == CLAW_OPEN_US && servo_get_gimbal_us() == GIMBAL_HOME_US &&
-        now - v->rx_tick_ms < PUSH_FRAME_MS && new_frame) {
-        chassis_stop();
-        trip.corner_tried = 1;
-        k230_send_cmd("EDGE", trip.session);
-        enter_step(MS_BREAK_CLUSTER);
-        stage.search.corner_phase = 1;
-        stage.search.corner_mm = v->dy - 8;
-        g_app.hold_yaw_tdeg = imu_get_yaw_tdeg() - v->dx * 195;
+    /* Host-only vision servo experiment. This path crosses cyan projections
+       and must never be compiled into a vehicle build. */
+#ifndef SHOPB_HOST_REPLAY
+#error Corner extraction requires the host replay harness
+#endif
+    if (visual_active < 0 && g_app.mstep == MS_SEARCH_GREEN) {
+        hold_capture("grid pose or plan unavailable");
         return;
     }
-    if (g_app.mstep == MS_BREAK_CLUSTER && stage.search.corner_phase && !opponent) {
-        int phase = stage.search.corner_phase;
-        if (age > 9000U || !imu_get_state()->online ||
-            servo_get_claw_us() != CLAW_OPEN_US || now - v->rx_tick_ms >= PUSH_FRAME_MS) {
+    if (visual_active == 1 && !opponent &&
+        g_app.mstep == MS_SEARCH_GREEN && !trip.corner_tried &&
+        g_app.team == TEAM_RED && now - g_app.mission_start_ms < 200U &&
+        servo_get_claw_us() == CLAW_OPEN_US && servo_get_gimbal_us() == GIMBAL_HOME_US &&
+        now - v->rx_tick_ms < PUSH_FRAME_MS && new_frame) {
+        trip.corner_tried = 1;
+        enter_step(MS_BREAK_CLUSTER);
+        stage.search.corner_phase = 1;
+    }
+    if (g_app.mstep == MS_BREAK_CLUSTER && stage.search.corner_phase) {
+        if (visual_active <= 0 || age > 42000U || opponent || now - v->rx_tick_ms >= PUSH_FRAME_MS) {
             hold_capture("corner interrupted");
-        } else if (phase == 1) {
-            if (chassis_turn_to_yaw(g_app.hold_yaw_tdeg)) {
-                chassis_stop();
-                chassis_zero_odom();
-                stage.search.corner_phase = 2;
-            }
-        } else if (phase == 2) {
-            if (!new_frame) return;
-            if (v->flags & MV_HAZARD) { start_search(); return; }
-            stage.search.corner_phase = 3;
-        } else if (phase == 3) {
-            if ((v->flags & MV_HAZARD) || chassis_get_odom_mm() >= stage.search.corner_mm) {
-                chassis_stop();
-                chassis_zero_odom();
-                stage.search.corner_phase = 4;
-            } else chassis_drive_heading(32, g_app.hold_yaw_tdeg);
-        } else if (chassis_get_odom_mm() > -260) {
-            chassis_drive_heading(-32, g_app.hold_yaw_tdeg);
+            return;
+        }
+        if (visual_active == 1) {
+            servo_set_claw_target(visual_closed ? CLAW_ESCORT_US : CLAW_OPEN_US);
+            chassis_set_vw(visual_speed, visual_turn);
         } else {
-            chassis_stop();
-            start_search();
+            enter_step(MS_VERIFY_SEAT);
+            k230_send_cmd("DEEP", trip.session);
+            servo_set_gimbal_target(GIMBAL_DN_MAX_US);
         }
         return;
     }
 #endif
+    if (g_app.mstep == MS_SEARCH_GREEN && g_app.team != TEAM_UNSET && new_frame &&
+        !opponent && !stage.search.mix_requested &&
+        ((v->flags & (MV_HAZARD | MV_CLUSTER)) || trip.nudged) &&
+        servo_get_gimbal_us() == GIMBAL_HOME_US && servo_get_claw_us() == CLAW_OPEN_US) {
+        chassis_stop();
+        stage.search.mix_requested = 1;
+        k230_send_cmd("MIX", trip.session);
+        return;
+    }
+    if (g_app.mstep == MS_SEARCH_GREEN && stage.search.mix_requested && !new_frame &&
+        !ch->running && (v->flags & MV_HAZARD)) return;
+    if (g_app.mstep == MS_BREAK_CLUSTER && !opponent &&
+        stage.search.cluster_phase >= CUT_PUSH && (v->flags & MV_HAZARD)) {
+        /* Stop forward motion before withdrawing from a front hazard. */
+        break_cluster(v, new_frame);
+        return;
+    }
     if (v->flags & MV_HAZARD) {
         if (g_app.mstep == MS_HOLD) chassis_stop();
         else if (bay_travel()) hold_capture("hazard at bay");

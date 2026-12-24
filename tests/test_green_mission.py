@@ -69,6 +69,35 @@ class ShopBFrameTest(unittest.TestCase):
     def frame(self, key):
         return ReplayFrame(Path(__file__).parent / ("fixtures/shopb_"+key+".png"))
 
+    def test_mixed_view_uses_cut_only_after_request(self):
+        frame = self.frame("corner")
+        tracker = m.GreenLock()
+        self.assertEqual(m.observe(frame, tracker, "RED", 0, operator.sub)[4], m.HAZARD)
+        tracker.mixed = True
+        track, dx, distance, pixels, flags, _ = m.observe(frame, tracker, "RED", 100, operator.sub)
+        self.assertEqual((track, flags), (0, m.CLUSTER | m.SCATTER))
+        self.assertTrue(75 <= abs(distance) <= 225)
+        self.assertGreater(pixels, 240)
+
+    def test_mixed_candidates_prefer_clear_side(self):
+        left, right = Blob(180,260,55,58), Blob(385,260,55,58)
+        cyan = Blob(115,260,55,58)
+        frame = Mock()
+        frame.find_blobs.side_effect = lambda labs, **kw: [cyan] if labs == [m.LIGHT_BLUE] else []
+        for candidates in ([left,right],[right,left]):
+            self.assertEqual(m.mixed_field(frame, candidates, candidates), (right,None))
+
+    def test_far_pair_cannot_confirm_delivery(self):
+        frame = self.frame("far_pair")
+        lock = m.GreenLock()
+        lock.set_gaze(True)
+        zone = m.observe_zone(frame, "RED", None, lock)
+        self.assertIsNotNone(zone)
+        self.assertFalse(zone[1])
+        lock.delivery_view = "DROP"
+        self.assertIsNone(m.observe_zone(frame, "RED", None, lock))
+        self.assertIsNone(m.distant_pair(Field(), [(246,212,77,4),(345,215,101,5)]))
+
     def test_inward_edge_and_corner_veto(self):
         obs = m.wing_observation(self.frame("wing"), "RED", -1)
         self.assertEqual(obs[4], m.WING)
@@ -84,6 +113,12 @@ class ShopBFrameTest(unittest.TestCase):
             blobs = m.green_blobs(frame)[0]
             target = max(blobs, key=lambda b:b.pixels())
             self.assertEqual(m.guard_blocker(frame,target,blobs), expected)
+
+    def test_deep_shadow_requires_complete_silhouette(self):
+        obs = m.deep_inspection(self.frame("shadow"), "RED")
+        self.assertEqual(obs[4], m.TARGET | m.SEATED | m.DEEP)
+        self.assertGreater(obs[3], 35000)
+        self.assertEqual(m.deep_inspection(self.frame("clipped"), "RED")[4], m.WAIT)
 
     def test_closed_guard_and_rotated_cube(self):
         self.assertFalse(m.guard_down(self.frame("tipped")))
@@ -956,7 +991,7 @@ class TripTest(unittest.TestCase):
                 self.assertEqual(token, self.session)
                 self.camera_view = self.bay_command = command
                 return self.step
-            if command in ("LOOK", "GUIDE", "DEEP", "LEFT", "RIGHT", "EDGE", "TRACK"):
+            if command in ("LOOK", "GUIDE", "DEEP", "LEFT", "RIGHT", "EDGE", "MIX", "TRACK"):
                 self.assertEqual(token, self.session)
                 self.gaze = command
                 return self.step
@@ -966,6 +1001,38 @@ class TripTest(unittest.TestCase):
                 self.seq = 0
             self.session = token
         return self.step
+
+    def start_dense_cut(self):
+        self.send(cmd="r4", ms=20)
+        self.trip_team = "RED"
+        self.send((0,0,0,0,m.HAZARD,0), ms=20)
+        self.assertEqual(self.gaze, "MIX")
+        obs = (0,8,120,2450,m.CLUSTER|m.SCATTER,0)
+        for _ in range(5):
+            self.send(obs, ms=100)
+            self.assertEqual(self.actual_claw, CLAW_OPEN_US)
+        self.assertEqual(self.step, "BREAK_CLUSTER")
+        self.assertGreater(self.v, 0)
+
+    def test_dense_cut_forward_veto_and_withdrawal(self):
+        self.start_dense_cut()
+        hazard = (0,0,0,0,m.HAZARD,0)
+        self.send(hazard)
+        self.stop_check()
+        self.send(hazard)
+        self.assertLess(self.v, 0)
+        self.send(hazard, delta=-304)
+        self.stop_check()
+        for _ in range(3):
+            self.send(hazard)
+        self.assertEqual(self.step, "SEARCH")
+        self.assertEqual(self.claw, CLAW_OPEN_US)
+
+    def test_dense_cut_does_not_coast_on_lost_camera(self):
+        self.start_dense_cut()
+        self.send(ms=160)
+        self.assertEqual(self.step, "HOLD")
+        self.stop_check()
 
     def empty_start(self):
         self.assertEqual((self.step, self.team, self.pitch, self.claw),

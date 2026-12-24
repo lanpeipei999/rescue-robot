@@ -48,6 +48,7 @@ RED_ZONE_PREVIEW = False  # Enable only in a temporary CanMV IDE test script.
 RED_ZONE_RAIL = [(8, 65, -2, 48, -63, -8)]
 MULTI = 64
 CLUSTER = 128
+SCATTER = 2097152
 ENTRY = 256
 
 
@@ -101,7 +102,7 @@ class CommandReader:
                 fields = body.split(",")
                 if (checksum(body) == code.upper() and len(fields) == 3
                         and fields[0] == "C"
-                        and fields[1] in ("DIRECT", "RED", "BLUE", "STOP", "LOOK", "GUIDE", "DEEP", "LEFT", "RIGHT", "EDGE", "TRACK",
+                        and fields[1] in ("DIRECT", "RED", "BLUE", "STOP", "LOOK", "GUIDE", "DEEP", "LEFT", "RIGHT", "EDGE", "MIX", "TRACK",
                                           "CHECK", "CHECK_RED", "CHECK_BLUE", "ZONE", "EMPTY", "DROP")
                         and fields[2].isdigit() and len(fields[2]) <= 10):
                     session = int(fields[2])
@@ -297,6 +298,7 @@ class GreenLock:
         # CHECK starts only after both servos have settled at the guide.
         self.mouth_roi = GUIDE_ROI
         self.edge = False
+        self.mixed = False
         self.wing = 0
         self.deep = False
         self.guide_view = checking
@@ -811,7 +813,8 @@ def zone_pair(frame, team, left, right, previous, released):
     elif 4 * min(w, a) < 3 * max(w, a):
         return False
     top, bottom = max(y, v), min(y + h, v + b)
-    if 5 * (bottom - top) < 3 * min(h, b):
+    overlap = 2 if clipped and previous is not None and not released else 3
+    if 5 * (bottom - top) < overlap * min(h, b):
         return False
     # The divider is slanted in perspective, so the two rectangular boxes
     # can overlap in x. Check for paint, divider, paint on each image row.
@@ -923,6 +926,36 @@ def zone_inside(frame, team, left, box, released=False):
     return False
 
 
+def distant_pair(frame, regions):
+    # At a shallow viewing angle the front rail leaves only thin strips of
+    # paint visible. Require purple under both strips and a dark divider.
+    if len(regions) != 2:
+        return None
+    left,right = sorted(regions)
+    x,y,w,h = left
+    a,b,u,v = right
+    if (min(x, WIDTH-a-u) < 2 or min(w,u) < 50 or max(w,u) > min(w,u)*1.75
+            or abs(y-b)>18 or not -12 <= a-x-w <= 48):
+        return None
+    for col,row,width,height in (left,right):
+        for i in (1,2,3):
+            purple = 0
+            for j in range(row, row+height+14, 2):
+                r,g,bl = frame.get_pixel(col+width*i//4,j)
+                if bl >= g+22 and r+5 >= g and 2*r >= bl:
+                    purple += 1
+            if purple < 2:
+                return None
+    dark = 0
+    for col in range(min(x+w,a)-6,max(x+w,a)+7,2):
+        for row in range(min(y,b)-2,max(y+h,b+v)):
+            rgb = frame.get_pixel(col,row)
+            if max(rgb)<100 and max(rgb)-min(rgb)<40:
+                dark += 1
+    if dark >= 5:
+        return left
+
+
 def observe_zone(frame, team, box, tracker):
     """640x480, forward-facing, unmirrored. Left bay is the supply bay."""
     previous = tracker.zone_box
@@ -931,6 +964,7 @@ def observe_zone(frame, team, box, tracker):
         tracker.zone_misses = 0
         return None
     regions = []
+    strips = []
     for blob in frame.find_blobs(ZONE_COLORS[team], pixels_threshold=80, area_threshold=120):
         x, y, w, h = blob.rect()
         if y <= 1 or y + h >= HEIGHT - 1:
@@ -940,6 +974,10 @@ def observe_zone(frame, team, box, tracker):
         # crossing, a release or a score from this relaxed aspect ratio.
         far = ((tracker.looking_up and not tracker.delivery_view) or
                (tracker.delivery_view == "ZONE" and tracker.carrying and y+h < 200)) and h >= 6 and w >= 80
+        if (tracker.carrying and ((tracker.looking_up and not tracker.delivery_view and y+h<265)
+                or (tracker.delivery_view=="ZONE" and y+h<190))
+                and 3 <= h <= 35 and w >= 5*h and 50 <= w <= 240):
+            strips.append((x,y,w,h))
         if ((22 if far else 9) * h < w or (5 * h > 6 * w and x > 1 and x + w < WIDTH - 1)
                 or 5 * blob.pixels() < 2 * w * h):
             continue
@@ -960,6 +998,12 @@ def observe_zone(frame, team, box, tracker):
                         tracker.zone_box = None
                     return None
                 target = left
+    if target is None and strips:
+        distant = distant_pair(frame, strips)
+        if distant:
+            tracker.zone_box = distant
+            tracker.zone_misses = 0
+            return distant[0]+distant[2]//2-320,False
     if target is None:
         tracker.zone_misses += 1
         if tracker.zone_misses >= 3:
@@ -1430,10 +1474,110 @@ def deep_inspection(frame, team):
             base = frame.get_pixel(x+w//2,y+2*h//3)
             diagonal = (top[1]>top[0]+60 and top[1]>top[2]+60 and
                         base[1]>base[0]+45 and top[1]>base[1]+35)
+        # In shadow the top and the front can both fall inside GREEN.
+        # Require a complete, centred silhouette tapering at both ends.
+        if (abs(dx)<=32 and 5<=dy<=85 and 185<=w<=255 and 220<=h<=295
+                and y+h<HEIGHT-3 and 35000<=b.pixels()<=53000
+                and 65*w*h<=100*b.pixels()<=87*w*h):
+            spans = []
+            for row in (y+h//8, y+h*9//16, y+h*7//8):
+                span = 0
+                for col in range(x, x+w, 4):
+                    r,g,blue = frame.get_pixel(col,row)
+                    if g>r+45 and g>blue+45:
+                        span += 4
+                spans.append(span)
+            if min(spans)*100>=w*55 and spans[1]>=max(spans[0],spans[2])+8:
+                return (1,dx,dy,b.pixels(),TARGET|SEATED|DEEP,0)
         if (abs(dx)<=48 and -95<=dy<=90 and (frontal or diagonal)
                 and 11500<=b.pixels()<=24000):
             return (1,dx,dy,b.pixels(),TARGET|SEATED|DEEP,0)
     return (0,0,0,0,WAIT,0)
+
+
+def mixed_field(frame, blobs, candidates):
+    # Only use the home view. Exclude the dark horizon above the field.
+    obstacles = []
+    for kind, lab in (("blue", LIGHT_BLUE), ("orange", (15,95,12,75,18,96)),
+                      ("black", (0,14,-10,10,-10,10))):
+        for b in frame.find_blobs([lab], roi=(0,160,640,320),
+                                  pixels_threshold=240, area_threshold=300):
+            x,y,w,h = b.rect()
+            if 12 <= w <= 240 and 10 <= h <= 200:
+                obstacles.append((kind,b))
+    if not obstacles and len(candidates) < 2:
+        return None, None
+    # Approximate footprint clearance, penalising objects across the approach.
+    projected = []
+    for kind,b in obstacles + [("green",g) for g in blobs]:
+        x,y,w,h = b.rect()
+        edge = ground_mm(x+w//2,y+h,12)
+        if edge and edge[1] > 0:
+            projected.append((kind,b,edge[0],edge[1],40 if kind=="orange" else 20))
+    choice = None
+    best = -10000
+    for b in candidates:
+        x,y,w,h = b.rect()
+        edge = ground_mm(x+w//2,y+h,12)
+        if not edge or x == 0 or x+w >= WIDTH or w > 1.55*h or b.pixels()*10 < 5*w*h:
+            continue
+        u,v = edge
+        gap = cyan = 1000
+        for kind,other,a,d,r in projected:
+            if other is b:
+                continue
+            space = math.sqrt((a-u)**2+(d-v)**2)-r-20
+            gap = min(gap,space)
+            if kind == "blue":
+                cyan = min(cyan,space)
+            if d < v and abs(a-u*d/max(1,v)) < 65+r:
+                gap = -100
+        score = min(gap,200) + min(cyan,300)*0.4 - abs(u)*0.1
+        if gap >= 32 and cyan >= 55 and score > best:
+            choice,best = b,score
+    if choice is not None:
+        return choice,None
+    # A visible dark pyramid adjacent to cyan marks a side of the green core.
+    # Aim on the side away from cyan, never directly at a blue face.
+    if not any(kind=="orange" for kind,b in obstacles):
+        return None,None
+    for kind,b in obstacles:
+        x,y,w,h = b.rect()
+        if kind!="black" or h < 30 or y+h < 315 or y+h >= 475:
+            continue
+        u=x+w//2
+        for color,other in obstacles:
+            a,d,r,t=other.rect()
+            if color!="blue" or abs(d+t-y-h)>35 or abs(a+r//2-u)>1.8*w or t<42:
+                continue
+            side=1 if a+r//2 < u else -1
+            aim=u+side*w
+            if not 0 <= aim < WIDTH or not any(g.pixels()>=1200 and
+                    g.rect()[0]-25 <= u <= g.rect()[0]+g.rect()[2]+25 and
+                    g.rect()[1] < y for g in blobs):
+                continue
+            edge=ground_mm(u,y+h,12)
+            if edge and 150 <= edge[1] <= 450:
+                return None,(0,aim-320,side*int(edge[1]/2),b.pixels(),CLUSTER|SCATTER,0)
+    # After the protective row has moved, the pyramid can be out of view.
+    # Compare the two ends of the visible green edge instead of its centroid.
+    options = []
+    for b in blobs:
+        x,y,w,h = b.rect()
+        if w < 98 or h < 36 or b.pixels() < 2200 or y+h < 280:
+            continue
+        for side,u in ((-1,x+15),(1,x+w-15)):
+            edge = ground_mm(u,y+h,12)
+            if not edge or not 150 <= edge[1] <= 450 or not 24 <= u <= 615:
+                continue
+            cyan = min([abs(a-edge[0]) for kind,other,a,d,r in projected
+                        if kind=="blue" and d < edge[1]+60]+[200])
+            if cyan > 45:
+                options.append((min(cyan,130)-abs(u-320)*0.08,
+                                (0,u-320,side*int(edge[1]/2),b.pixels(),CLUSTER|SCATTER,0)))
+    if options:
+        return None,max(options)[1]
+    return None,None
 
 
 def observe(frame, tracker, team, now, elapsed):
@@ -1455,6 +1599,18 @@ def observe(frame, tracker, team, now, elapsed):
     blobs, candidates = green_blobs(frame, tracker)
     tracker.cluster_box = None
     warning = OPPONENT if official and opponent_close(frame, team) else 0
+    if (official and tracker.mixed and not warning and blobs and not tracker.guide_view and not tracker.looking_up
+            and not tracker.locked and not tracker.carrying and not tracker.checking
+            and not tracker.front_pair):
+        choice,cluster = mixed_field(frame, blobs, candidates)
+        if cluster:
+            if observe_zone(frame, team, None, tracker) is not None:
+                return (0,0,0,0,HAZARD,0)
+            return cluster
+        if choice is not None:
+            candidates = [choice]
+        elif len(candidates) > 1:
+            candidates = []
     if (official and tracker.guide_view and tracker.carrying and not tracker.looking_up
             and not warning and not tracker.front_pair and not tracker.front_uncertain):
         face = guard_side_face(blobs)
@@ -1557,6 +1713,15 @@ def observe(frame, tracker, team, now, elapsed):
         # 40 mm face estimate lateral clearance from apparent width.
         if not tracker.guide_view and not tracker.looking_up and not warning:
             if hazard_close(frame, 0):
+                if tracker.mixed:
+                    # In MIX only, suppress side projections. A cyan object
+                    # straddling the push axis still vetoes the manoeuvre.
+                    for b in frame.find_blobs([LIGHT_BLUE], roi=(48,112,544,368),
+                                              pixels_threshold=800, area_threshold=1200):
+                        x,y,w,h = b.rect()
+                        if y+h >= 310 and h*4 >= 3*w and x <= 335 and x+w >= 305:
+                            return (0,0,0,0,HAZARD,0)
+                    return (0,0,0,0,WAIT,0)
                 side,dist = corner_hint(frame)
                 return (0, side, dist, 0, HAZARD, 0)
             if flags == CLUSTER:
@@ -1658,7 +1823,7 @@ def run(red_zone_preview=False):
                 Display.show_image(frame)
                 continue
             for command, token in reader.feed(read()):
-                if command in ("LOOK", "GUIDE", "DEEP", "LEFT", "RIGHT", "EDGE", "TRACK", "ZONE", "EMPTY", "DROP"):
+                if command in ("LOOK", "GUIDE", "DEEP", "LEFT", "RIGHT", "EDGE", "MIX", "TRACK", "ZONE", "EMPTY", "DROP"):
                     if token != session:
                         continue
                     if command in ("ZONE", "EMPTY", "DROP"):
@@ -1670,7 +1835,8 @@ def run(red_zone_preview=False):
                     tracker.edge = command == "EDGE"
                     tracker.wing = -1 if command == "LEFT" else 1 if command == "RIGHT" else 0
                     tracker.deep = False
-                    if command == "TRACK":
+                    tracker.mixed = command == "MIX"
+                    if command in ("MIX", "TRACK"):
                         tracker.guide_view = tracker.looking_up = False
                     else:
                         tracker.set_gaze(command == "LOOK")
