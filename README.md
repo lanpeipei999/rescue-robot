@@ -25,3 +25,9 @@
 在仓库根目录运行 `python -m unittest discover -s tests`。需要 Python、Pillow 和 GCC。此命令不烧录、不发车。先阅读 [模块说明](simulation/README.md) 再运行闭环实验。
 
 本仓库为工程快照。保留当前开发所需的源文件与验证资料，省略历史机械迭代、重复压缩包、编译器及本机依赖目录。
+
+## 分支与验证
+
+稳定版放在 `main`。机械、电控、视觉、仿真分别在 `codex/mechanical`、`codex/firmware`、`codex/vision`、`codex/simulation` 开发。模块通过拉取请求汇入 `codex/integration`，联调通过后再提到 `main`。保留提交历史，避免强推共享分支。
+
+每次推送和拉取请求都在 GitHub Actions 执行上面的主机回归，也可手动运行 Robot regression。合并前查看 host 结果，并在请求中记录涉及的硬件、接线、未验证项。主机测试不包含 Keil 构建、实车验收或打印。
