@@ -52,6 +52,8 @@ typedef struct {
     int32_t nudge_yaw_tdeg;
     int32_t x_q10, y_q10, previous_mm;
     int scattered, nav_lost;
+    int32_t last_cut_x, last_cut_y, last_cut_yaw;
+    int cuts, same_sector, last_cut_sign;
 } trip_persist_t;
 
 /* A step change clears evidence even when both steps use the same stage. */
@@ -66,7 +68,7 @@ typedef struct {
 typedef struct {
     low_scan_action_t scan;
     enum { CLUSTER_TRACK, CLUSTER_PUSH, CUT_AIM, CUT_PUSH, CUT_SWEEP, CUT_BACK, CUT_SETTLE } cluster_phase;
-    int mix_requested, cluster_lost, cut_mm, cut_sign;
+    int mix_requested, cluster_lost, cut_mm, cut_sign, cut_near;
 #ifdef SHOPB_CORNER_BENCH
     int corner_phase;
 #endif
@@ -75,6 +77,7 @@ typedef struct {
 
 typedef struct {
     approach_action_t approach;
+    int pick_mode, pick_x, pick_y;
     int lost, separated, check_phase, probe_weak;
     int row_phase, row_side, row_shift, row_stop, row_seen, row_yaw;
     int32_t row_heading;
@@ -87,6 +90,7 @@ typedef struct {
     enum { BAY_ALIGN, BAY_APPROACH, BAY_CROSS, BAY_BACK, BAY_EMPTY, BAY_DROP } bay_phase;
     int bay_search_dir, homing, escape, unsticks, turn_active, detour, detours;
     int32_t turn_origin;
+    int reseat, backoff_started, withdraw;
     uint32_t turn_since;
     uint32_t bay_view_ms, bay_view_cnt;
     int32_t return_yaw_tdeg, delivery_yaw_tdeg, scan_start_yaw;

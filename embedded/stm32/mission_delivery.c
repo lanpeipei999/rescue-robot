@@ -49,6 +49,8 @@ void delivery_begin(void)
     trip.search_warnings = 0;
     if (trip.scattered && !trip.nav_lost && BAY_LAUNCH_Y_MM && ZONE_FIRST_RPM > 0) {
         stage.delivery.homing = 1;
+        stage.delivery.withdraw = trip.row_tried != 1;
+        stage.delivery.return_yaw_tdeg = imu_get_yaw_tdeg();
         chassis_zero_odom();
     }
     if (trip.row_tried == 1) {
@@ -81,10 +83,12 @@ int delivery_ready(const mission_vision_t *v, int new_frame)
     int side_seat = g_app.mstep == MS_FIND_ZONE && g_app.team != TEAM_UNSET &&
         servo_get_claw_us() == CLAW_ESCORT_US && servo_get_gimbal_us() == GIMBAL_LOOK_NEAR_US &&
         v->track == 1 && v->flags == (MV_TARGET | MV_SEATED) &&
-        v->dy >= 100 && ((magnitude(v->dx) >= 145 && magnitude(v->dx) <= 205 &&
-        v->pixels >= 21000 && v->pixels <= 51000) ||
-        (trip.scattered && magnitude(v->dx) <= 105 && v->dy <= 155 &&
-         v->pixels >= 26000 && v->pixels <= 43000));
+        ((magnitude(v->dx) >= 145 && magnitude(v->dx) <= 205 && v->dy >= 100 &&
+          v->pixels >= 21000 && v->pixels <= 51000) ||
+         (trip.scattered && magnitude(v->dx) < 145 && v->dy >= 100 && v->dy <= 155 &&
+          v->pixels >= 26000 && v->pixels <= 43000) ||
+         (trip.scattered && stage.delivery.reseat == 2 && magnitude(v->dx) <= 105 &&
+          v->dy >= 45 && v->dy <= 120 && v->pixels >= 18500 && v->pixels <= 36000));
     if (g_app.mstep == MS_FIND_ZONE && new_frame && (side_seat || seated(v))) {
         if (step_ctx.evidence && magnitude(v->dx - stage.delivery.ref_dx) > 48) {
             step_ctx.evidence = 0U;
@@ -262,7 +266,11 @@ static int coarse_return(const mission_vision_t *v, uint32_t now)
     if (d->detour == 1) {
         error = imu_heading_error_tdeg(d->return_yaw_tdeg);
         if (magnitude(error)>50) scan_turn(error,now);
-        else if (v->flags & (MV_HAZARD | MV_OPPONENT)) hold_capture("return still blocked");
+        else if (v->flags & (MV_HAZARD | MV_OPPONENT)) {
+            chassis_stop();
+            if (d->detours >= 2 || (v->flags & MV_OPPONENT)) hold_capture("return still blocked");
+            else d->detour = 0;
+        }
         else {
             chassis_stop();
             d->turn_active = 0;
@@ -271,8 +279,9 @@ static int coarse_return(const mission_vision_t *v, uint32_t now)
         }
         return 1;
     }
-    if (d->detour == 2 && !(v->flags & MV_ZONE) && chassis_get_odom_mm() < 140) {
-        chassis_drive_heading(28,d->return_yaw_tdeg);
+    if (d->detour == 2 && chassis_get_odom_mm() < 320 && r2>940900 &&
+        trip.y_q10/1024 < BAY_LAUNCH_Y_MM + 1610) {
+        chassis_drive_heading(58,d->return_yaw_tdeg);
         return 1;
     }
     d->detour = 0;
@@ -291,7 +300,7 @@ static int coarse_return(const mission_vision_t *v, uint32_t now)
     if (magnitude(error)>55) scan_turn(error,now);
     else {
         d->turn_active = 0;
-        chassis_set_vw(44, clamp_i32(error/6,-8,8));
+        chassis_set_vw(62, clamp_i32(error/6,-8,8));
     }
     return 1;
 }
@@ -302,6 +311,21 @@ static void visual_delivery(const mission_vision_t *v, int new_frame)
     int near_view = stage.delivery.view.gaze_us == GIMBAL_LOOK_NEAR_US;
 
     if (g_app.mstep == MS_FIND_ZONE) {
+        /* Retrace the approach before turning across the broken cluster. */
+        if (stage.delivery.withdraw) {
+            if (now - stage.delivery.delivery_start_ms > 2000U || chassis_get_odom_mm() > 10 ||
+                servo_get_claw_us() != CLAW_ESCORT_US || !imu_get_state()->online) {
+                hold_capture("cluster retreat failed");
+            } else if (now - v->rx_tick_ms >= PUSH_FRAME_MS) chassis_stop();
+            else if (chassis_get_odom_mm() > -160)
+                chassis_drive_heading(-45, stage.delivery.return_yaw_tdeg);
+            else {
+                chassis_stop();
+                stage.delivery.withdraw = 0;
+                chassis_zero_odom();
+            }
+            return;
+        }
         /* Clear the neighbours before swinging the closed guard around. */
         if (trip.row_tried == 1) {
             if (now - stage.delivery.delivery_start_ms > 2600U || chassis_get_odom_mm() > 10) {
@@ -356,6 +380,31 @@ static void visual_delivery(const mission_vision_t *v, int new_frame)
                 k230_send_cmd("GUIDE", trip.session);
                 mission_view()->gaze_ms = now;
             }
+            /* A turn can put the cube beneath the lens. With the guard still
+             * shut, make one short retreat to slide it towards the front arc.
+             * Require fresh stationary measurements again after the retreat. */
+            if (trip.scattered && !stage.delivery.reseat && step_ctx.misses >= 9U &&
+                !(v->flags & (MV_MULTI | MV_OBSTRUCTED)) &&
+                servo_get_claw_us() == CLAW_ESCORT_US) {
+                stage.delivery.reseat = 1;
+                stage.delivery.phase_ms = now;
+                stage.delivery.return_yaw_tdeg = imu_get_yaw_tdeg();
+                chassis_zero_odom();
+            }
+            if (stage.delivery.reseat == 1) {
+                if (now - v->rx_tick_ms >= PUSH_FRAME_MS || !imu_get_state()->online ||
+                    servo_get_claw_us() != CLAW_ESCORT_US || (v->flags & (MV_MULTI | MV_OBSTRUCTED)) ||
+                    chassis_get_odom_mm() > 5 || now-stage.delivery.phase_ms >= 1800U) {
+                    hold_capture("guard recheck blocked");
+                } else if (chassis_get_odom_mm() > -105) {
+                    chassis_drive_heading(-26, stage.delivery.return_yaw_tdeg);
+                } else {
+                    chassis_stop();
+                    stage.delivery.reseat = 2;
+                    step_ctx.misses = step_ctx.evidence = 0;
+                }
+                return;
+            }
             if (!delivery_ready(v, new_frame) || !confirmed(1, new_frame)) return;
             if (!imu_get_state()->online) {
                 hold_capture("bay alignment needs IMU");
@@ -384,9 +433,13 @@ static void visual_delivery(const mission_vision_t *v, int new_frame)
     }
 
     if (stage.delivery.bay_phase == BAY_CROSS) {
-        const push_action_t push = {ZONE_FIRST_RPM, stage.delivery.delivery_yaw_tdeg,
-                                    ZONE_FIRST_PUSH_MM, -5};
+        push_action_t push = {ZONE_FIRST_RPM, stage.delivery.delivery_yaw_tdeg,
+                              ZONE_FIRST_PUSH_MM, -5};
         push_result_t result;
+        if (trip.scattered && BAY_LAUNCH_Y_MM && ZONE_FIRST_RPM > 0) {
+            /* Traverse the ramp before a skewed cube can roll back. */
+            push.rpm = ZONE_FIRST_RPM < 55 ? clamp_i32(2 * ZONE_FIRST_RPM, ZONE_FIRST_RPM, 55) : ZONE_FIRST_RPM;
+        }
         if (!bay_motion_ok(v)) return;
         /* The oval lip sits at 17 mm. Raise it before the 20 mm ramp. */
         if (servo_get_claw_us() != CLAW_OPEN_US) {
@@ -444,7 +497,19 @@ static void visual_delivery(const mission_vision_t *v, int new_frame)
     step_ctx.evidence = 0U;
     if (chassis_get_odom_mm() >= ZONE_FIRST_APPROACH_MM || chassis_get_odom_mm() < -5)
         hold_capture("bay front not found within approach limit");
-    else chassis_set_vw(ZONE_FIRST_RPM, clamp_i32(vision_dx_to_turn_rpm(v->zone_dx), -10, 10));
+    else {
+        int32_t speed = ZONE_FIRST_RPM;
+        int32_t aim = v->zone_dx;
+        if (trip.scattered && BAY_LAUNCH_Y_MM && !trip.nav_lost && speed < 60 &&
+            trip.y_q10/1024 - BAY_LAUNCH_Y_MM > 600 && magnitude(v->zone_dx) <= 32)
+            speed = magnitude(imu_heading_error_tdeg(1800)) < 120 ?
+                    clamp_i32(3 * speed, ZONE_FIRST_RPM, 76) : clamp_i32(2 * speed, ZONE_FIRST_RPM, 60);
+        /* Take a wider line while distant, then centre visually near the ramp. */
+        if (trip.scattered && BAY_LAUNCH_Y_MM && !trip.nav_lost &&
+            magnitude(imu_heading_error_tdeg(1800)) > 150 && trip.y_q10/1024 - BAY_LAUNCH_Y_MM > 700)
+            aim += clamp_i32(imu_heading_error_tdeg(1800)/6, -48, 48);
+        chassis_set_vw(speed, clamp_i32(vision_dx_to_turn_rpm(aim), -10, 10));
+    }
 }
 
 void deliver(const mission_vision_t *v, int new_frame)
@@ -514,8 +579,16 @@ static void verify_first_bay(const mission_vision_t *v, int new_frame, uint32_t 
             return;
         }
         if (!bay_motion_ok(v)) return;
-        if (age < 600U || servo_get_claw_us() != CLAW_OPEN_US) {
+        if (age < (trip.scattered ? 280U : 600U) || servo_get_claw_us() != CLAW_OPEN_US) {
             chassis_stop();
+        } else if (trip.scattered && !stage.delivery.backoff_started) {
+            /* Brake travel is still forward. Establish the retreat origin
+             * only when the guard is up and the vehicle has settled. */
+            if (magnitude(chassis_get_odom_mm()) > 14) hold_capture("bay coast limit");
+            else {
+                chassis_zero_odom();
+                stage.delivery.backoff_started = 1;
+            }
         } else if (chassis_get_odom_mm() > 5) {
             hold_capture("bay backoff reversed");
         } else if (chassis_get_odom_mm() <= -ZONE_FIRST_BACKOFF_MM) {
@@ -523,7 +596,9 @@ static void verify_first_bay(const mission_vision_t *v, int new_frame, uint32_t 
             stage.delivery.bay_phase = BAY_EMPTY;
             begin_bay_view(GIMBAL_LOOK_NEAR_US);
         } else {
-            chassis_drive_heading(-ZONE_FIRST_RPM, stage.delivery.delivery_yaw_tdeg);
+            if (trip.scattered && chassis_get_odom_mm() < -100)
+                servo_set_gimbal_target(GIMBAL_LOOK_NEAR_US);
+            chassis_drive_heading(trip.scattered ? -70 : -ZONE_FIRST_RPM, stage.delivery.delivery_yaw_tdeg);
         }
         return;
     }

@@ -57,6 +57,14 @@ void recover(int opponent)
             stage.recover.phase_ms = now;
             return;
         }
+        /* Do not reverse towards the far bay after repeated relocations.
+         * Leave room for the pivot as well as encoder and heading error. */
+        if (trip.scattered && !trip.nav_lost && BAY_LAUNCH_Y_MM < 0 &&
+            trip.y_q10/1024 - BAY_LAUNCH_Y_MM > 1680 &&
+            nav_sine(imu_get_yaw_tdeg()/10+90) < 0) {
+            hold_capture("far bay behind recovery");
+            return;
+        }
         if (chassis_get_odom_mm() > -140 && age < 900U) {
             chassis_set_vw(-35, 0);
             return;
@@ -194,6 +202,15 @@ void retry_backoff(uint32_t age)
 {
     if (age > 5000U) relocate("retry backoff timeout");
     else if (age < 500U || servo_get_claw_us() != CLAW_OPEN_US) chassis_stop();
+    else if (trip.guard_escape && trip.scattered && trip.guard_retries >= 2) {
+        /* A second blocked close needs a different bearing and stand-off. */
+        if (chassis_get_odom_mm() > -210) chassis_set_vw(-42, 0);
+        else if (chassis_turn_to_yaw(g_app.hold_yaw_tdeg + 220 * trip.search_dir)) {
+            trip.guard_escape = 0;
+            trip.low_scan = 0;
+            start_search();
+        }
+    }
     else if (trip.guard_escape && chassis_get_odom_mm() <= -100) {
         if (chassis_turn_to_yaw(g_app.hold_yaw_tdeg)) {
             trip.guard_escape = 0;
@@ -224,6 +241,18 @@ void search_green(const mission_vision_t *v, int new_frame, uint32_t age)
         relocate("search limit");
         break;
     case SCAN_TARGET:
+        if (v->flags & MV_PICK) {
+            if (!stage.search.mix_requested || !trip.scattered || !deep_view() ||
+                ((v->flags & MV_PICK_NEAR) ? CLUSTER_SCAN_PITCH_US : GIMBAL_HOME_US) != servo_get_gimbal_us()) {
+                hold_capture("unexpected ground target");
+                return;
+            }
+            remember_search_side(v->dx);
+            enter_step(MS_ALIGN_APPROACH);
+            approach_start(&stage.capture.approach);
+            stage.capture.pick_mode = servo_get_gimbal_us()==GIMBAL_HOME_US ? 1 : 3;
+            return;
+        }
         if (stage.search.mix_requested) k230_send_cmd("TRACK", trip.session);
         remember_search_side(v->dx);
         enter_step(MS_ALIGN_APPROACH);
@@ -247,6 +276,20 @@ void search_green(const mission_vision_t *v, int new_frame, uint32_t age)
             g_app.team == TEAM_UNSET)) {
             hold_capture("unexpected scatter");
             break;
+        }
+        /* A local recovery must not reset the scatter budget. A repeated
+         * bearing at the same position needs a new view, not another run-up. */
+        if (trip.scattered && (trip.cuts >= 5 ||
+            (!trip.nav_lost && trip.cuts && magnitude(trip.x_q10/1024-trip.last_cut_x)<130 &&
+             magnitude(trip.y_q10/1024-trip.last_cut_y)<130 &&
+             magnitude(imu_heading_error_tdeg(trip.last_cut_yaw))<180))) {
+            trip.same_sector++;
+            trip.search_dir = trip.last_cut_sign ? trip.last_cut_sign : (v->dx > 0 ? -1 : 1);
+            stage.search.scan.cluster_frames = 0;
+            if (trip.cuts >= 5 && trip.same_sector % 3 == 1) {
+                start_low_search();
+            } else relocate("repeated cut");
+            return;
         }
         /* Heading and image centre approximate the last push corridor. */
         if (g_app.team != TEAM_UNSET && trip.nudged && !(v->flags & MV_SCATTER) && magnitude(v->dx) <= 70 &&
@@ -311,6 +354,18 @@ static void cut_cluster(const mission_vision_t *v, int fresh, uint32_t now, uint
         hold_capture("scatter guard");
         return;
     }
+    if (deep_view() && (stage.search.cluster_phase == CUT_PUSH ||
+                        stage.search.cluster_phase == CUT_SWEEP) &&
+        !(v->flags & MV_HAZARD) && (!stage.search.cut_near || v->flags != MV_CUT_CLEAR)) {
+        chassis_stop();
+        if (stage.search.cut_near == 2 || age > 1500U) {
+            cut_phase(CUT_BACK, now);
+        } else if (fresh && servo_get_gimbal_us() == CLUSTER_SCAN_PITCH_US) {
+            stage.search.cut_near = 1;
+            k230_send_cmd("CUT", trip.session);
+        }
+        return;
+    }
     /* A cut may not keep pushing the pile into the opposite half.
      * Only use the launch envelope when a field reference is configured. */
     if (((v->flags & MV_HAZARD) ||
@@ -331,14 +386,25 @@ static void cut_cluster(const mission_vision_t *v, int fresh, uint32_t now, uint
             chassis_set_vw(0, v->dx > 0 ? -22 : 22);
             return;
         }
+        trip.last_cut_x = trip.x_q10/1024;
+        trip.last_cut_y = trip.y_q10/1024;
+        trip.last_cut_yaw = imu_get_yaw_tdeg();
+        trip.cuts++;
         stage.search.cut_sign = v->dy > 0 ? 1 : -1;
+        trip.last_cut_sign = stage.search.cut_sign;
         trip.nudge_yaw_tdeg = imu_get_yaw_tdeg();
         trip.nudged = 1;
         /* Close the visible range before the 210 mm spreading stroke. */
         stage.search.cut_mm = magnitude(v->dy) * 2 + 210;
+        if (deep_view()) servo_set_gimbal_target(CLUSTER_SCAN_PITCH_US);
         cut_phase(CUT_PUSH, now);
         break;
     case CUT_PUSH:
+        if (stage.search.cut_near == 1) {
+            stage.search.cut_near = 2;
+            stage.search.cluster_phase_ms = now;
+            age = 0;
+        }
         if (age >= 3100U || chassis_get_odom_mm() >= stage.search.cut_mm) cut_phase(CUT_SWEEP, now);
         else chassis_drive_heading(90, heading);
         break;
@@ -350,7 +416,8 @@ static void cut_cluster(const mission_vision_t *v, int fresh, uint32_t now, uint
         } else chassis_set_vw(10, imu_heading_error_tdeg(heading)>0 ? 52 : -52);
         break;
     case CUT_BACK:
-        if (chassis_get_odom_mm() <= -270) cut_phase(CUT_SETTLE, now);
+        if (deep_view()) servo_set_gimbal_target(GIMBAL_HOME_US);
+        if (chassis_get_odom_mm() <= (deep_view() ? -300 : -270)) cut_phase(CUT_SETTLE, now);
         else chassis_drive_heading(-80, heading);
         break;
     case CUT_SETTLE:

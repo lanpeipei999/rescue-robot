@@ -1049,7 +1049,7 @@ class TripTest(unittest.TestCase):
                 self.assertEqual(token, self.session)
                 self.camera_view = self.bay_command = command
                 return self.step
-            if command in ("LOOK", "GUIDE", "DEEP", "LEFT", "RIGHT", "EDGE", "MIX", "MID", "TRACK"):
+            if command in ("LOOK", "GUIDE", "DEEP", "LEFT", "RIGHT", "EDGE", "MIX", "MID", "TRACK", "FAN", "PAD", "CUT"):
                 self.assertEqual(token, self.session)
                 self.gaze = command
                 return self.step

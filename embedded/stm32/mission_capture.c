@@ -117,11 +117,87 @@ static void flank_row(const mission_vision_t *v, int new_frame, uint32_t age)
     c->row_phase++;
 }
 
+/* The edge is measured at a stationary, calibrated pitch. Stop for the
+ * view change, and close only on repeated live, centred near measurements. */
+static void pickup_approach(const mission_vision_t *v, int fresh, uint32_t age)
+{
+    mission_capture_t *c = &stage.capture;
+    int32_t w, rpm, dx = v->dx, mm = v->dy;
+    if (age > 8500U || hal_millis() - v->rx_tick_ms >= PUSH_FRAME_MS) {
+        chassis_stop();
+        if (age > 8500U) relocate("pick timeout");
+        return;
+    }
+    if (!fresh) return;
+    if (c->pick_mode == 2) {
+        chassis_stop();
+        if (servo_get_gimbal_us() == CLUSTER_SCAN_PITCH_US) {
+            k230_send_cmd("PAD", trip.session);
+            c->pick_mode = 3;
+        }
+        return;
+    }
+    if (v->flags != (MV_TARGET | MV_PICK | (c->pick_mode == 3 ? MV_PICK_NEAR : 0))) {
+        if (c->pick_mode == 3 && v->flags == (MV_TARGET | MV_PICK))
+            k230_send_cmd("PAD", trip.session);
+        chassis_stop();
+        step_ctx.evidence = 0;
+        if (++step_ctx.misses >= 3U) relocate("pickup edge lost");
+        return;
+    }
+    step_ctx.misses = 0;
+    if (c->pick_mode == 1 && mm < 245 && magnitude(dx)<48) {
+        chassis_stop();
+        c->pick_x = dx;
+        c->pick_y = mm;
+        c->pick_mode = 2;
+        servo_set_gimbal_target(CLUSTER_SCAN_PITCH_US);
+        return;
+    }
+    if (c->pick_mode == 3 && c->pick_y) {
+        if (magnitude(dx-c->pick_x)>85 || magnitude(mm-c->pick_y)>120) {
+            relocate("pickup changed at pitch switch");
+            return;
+        }
+        c->pick_y = 0;
+    }
+    if (servo_get_claw_us() != CLAW_OPEN_US || (c->pick_mode == 3 &&
+        servo_get_gimbal_us() != CLUSTER_SCAN_PITCH_US)) {
+        chassis_stop();
+        step_ctx.evidence = 0;
+        return;
+    }
+    w = clamp_i32(-95*dx/(mm+72),-40,40);
+    if (magnitude(dx)>7 && magnitude(w)<9) w = dx>0 ? -9 : 9;
+    if (c->pick_mode==3 && mm<=93 && magnitude(dx)<=14) {
+        chassis_stop();
+        if (confirmed(1, fresh)) {
+            enter_step(MS_VERIFY_SEAT);
+            k230_send_cmd("DEEP", trip.session);
+            servo_set_gimbal_target(GIMBAL_DN_MAX_US);
+            servo_set_claw_target(CLAW_ESCORT_US);
+        }
+        return;
+    }
+    step_ctx.evidence = 0;
+    rpm = mm > 280 ? 70 : mm > 160 ? 45 : mm > 114 ? 28 : 16;
+    if (magnitude(dx)*5 > mm+55 || mm <= 93) rpm = 0;
+    chassis_set_vw(rpm,w);
+}
+
 /* Before GUIDE, TARGET|MULTI identifies one measured face. Limit travel even across interruptions. */
 void approach(const mission_vision_t *v, int new_frame, uint32_t age)
 {
     approach_action_t *action = &stage.capture.approach;
     approach_result_t result;
+    if (stage.capture.pick_mode) {
+        pickup_approach(v,new_frame,age);
+        return;
+    }
+    if (v->flags & MV_PICK) {
+        hold_capture("unexpected pickup mode");
+        return;
+    }
     if (stage.capture.row_phase) {
         flank_row(v, new_frame, age);
         return;

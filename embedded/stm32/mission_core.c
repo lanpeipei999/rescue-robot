@@ -415,14 +415,16 @@ static void step_auto_mission(void)
     }
     if (g_app.mstep == MS_SEARCH_GREEN && g_app.team != TEAM_UNSET && new_frame &&
         !opponent && !stage.search.mix_requested &&
-        ((v->flags & (MV_HAZARD | MV_CLUSTER)) || trip.nudged) &&
+        ((v->flags & (MV_HAZARD | MV_CLUSTER)) || trip.nudged || trip.scattered) &&
         servo_get_gimbal_us() == stage.search.scan.pitch_us &&
         (servo_get_gimbal_us() == GIMBAL_HOME_US ||
          (trip.scattered && servo_get_gimbal_us() == CLUSTER_SCAN_PITCH_US)) &&
         servo_get_claw_us() == CLAW_OPEN_US) {
         chassis_stop();
         stage.search.mix_requested = 1;
-        k230_send_cmd(servo_get_gimbal_us() == GIMBAL_HOME_US ? "MIX" : "MID", trip.session);
+        if (trip.scattered && deep_view())
+            k230_send_cmd(servo_get_gimbal_us()==GIMBAL_HOME_US ? "FAN" : "PAD", trip.session);
+        else k230_send_cmd(servo_get_gimbal_us() == GIMBAL_HOME_US ? "MIX" : "MID", trip.session);
         return;
     }
     if (g_app.mstep == MS_SEARCH_GREEN && stage.search.mix_requested && !new_frame &&
@@ -453,7 +455,10 @@ static void step_auto_mission(void)
             servo_set_claw_target(CLAW_OPEN_US);
             if (++trip.guard_retries > 3) { hold_capture("mixed guard repeatedly"); return; }
             trip.guard_escape = 1;
-            g_app.hold_yaw_tdeg = imu_get_yaw_tdeg() + 100 * trip.search_dir;
+            /* A positive image offset puts the blocker on the right.
+             * Positive yaw turns left, towards the green side after backing up. */
+            g_app.hold_yaw_tdeg = imu_get_yaw_tdeg() +
+                (v->dx ? 140 * v->dx : 100 * trip.search_dir);
             enter_step(MS_RETRY_BACKOFF);
             chassis_zero_odom();
             k230_send_cmd("TRACK", trip.session);

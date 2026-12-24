@@ -222,6 +222,10 @@ static void test_shopb_views(void)
     assert(m->ok_cnt == 3);
     frame("M,27,3,1,12,-52,32800,262147,0");
     assert(m->ok_cnt == 4);
+    frame("M,27,4,1,0,-10,24999,262147,0");
+    assert(m->ok_cnt == 4);
+    frame("M,27,4,1,0,-10,25000,262147,0");
+    assert(m->ok_cnt == 5 && m->pixels == 25000);
     k230_begin_mission(28);
     frame("M,28,0,1,35,100,400,524289,0");
     frame("M,28,0,1,35,406,400,524288,0");
@@ -242,6 +246,67 @@ static void test_shopb_views(void)
     assert(m->ok_cnt == 3);
     frame("M,28,3,0,40,-120,1000,2097280,0");
     assert(m->ok_cnt == 4 && m->flags == (MV_CLUSTER | MV_SCATTER));
+    frame("M,28,4,1,2,0,0,80,0");
+    frame("M,28,4,1,-1,1,0,80,0");
+    frame("M,28,4,1,1,0,1,80,0");
+    frame("M,28,4,0,-1,0,0,80,0");
+    assert(m->ok_cnt == 4);
+    frame("M,28,4,1,-1,0,0,80,0");
+    assert(m->ok_cnt == 5 && m->dx == -1 && m->flags == (MV_WAIT | MV_MULTI));
+    frame("M,28,5,1,1,0,0,80,0");
+    assert(m->ok_cnt == 6 && m->dx == 1 && m->flags == (MV_WAIT | MV_MULTI));
+}
+
+static void test_ground_pickup(void)
+{
+    const mission_vision_t *m = k230_get_mission();
+    k230_begin_mission(29);
+    frame("M,29,0,1,-300,45,220,4194305,0");
+    assert(m->ok_cnt == 1 && m->flags == (MV_TARGET | MV_PICK));
+    assert(m->dx == -300 && m->dy == 45 && m->pixels == 220);
+    frame("M,29,1,1,300,650,307200,4194305,0");
+    assert(m->ok_cnt == 2 && m->dx == 300 && m->dy == 650);
+    frame("M,29,2,1,-301,45,220,4194305,0");
+    frame("M,29,2,1,301,45,220,4194305,0");
+    frame("M,29,2,1,0,44,220,4194305,0");
+    frame("M,29,2,1,0,651,220,4194305,0");
+    frame("M,29,2,1,0,200,219,4194305,0");
+    frame("M,29,2,1,0,200,307201,4194305,0");
+    frame("M,29,2,0,0,200,220,4194305,0");
+    frame("M,29,2,1,0,200,220,4194304,0"); /* Missing TARGET */
+    frame("M,29,2,1,0,200,220,4194307,0"); /* SEATED */
+    frame("M,29,2,1,0,200,220,4227073,0"); /* Delivery view */
+    frame("M,29,2,1,0,200,220,4194305,1"); /* Extraneous zone offset */
+    frame("M,29,2,1,0,650,220,1,0");       /* Ordinary target still in pixels */
+    assert(m->ok_cnt == 2 && m->seq == 1 && m->dy == 650);
+    frame("M,29,2,1,0,200,220,4194305,0");
+    assert(m->ok_cnt == 3 && m->seq == 2 && m->dy == 200);
+    frame("M,29,3,1,0,150,8000,8388609,0");  /* PICK_NEAR without PICK */
+    frame("M,29,3,1,0,150,8000,12582912,0"); /* PICK_NEAR without TARGET */
+    frame("M,29,3,1,0,150,8000,12582915,0"); /* SEATED */
+    frame("M,29,3,1,0,44,8000,12582913,0");
+    assert(m->ok_cnt == 3);
+    frame("M,29,3,1,0,150,8000,12582913,0");
+    assert(m->ok_cnt == 4 && m->flags == (MV_TARGET | MV_PICK | MV_PICK_NEAR));
+}
+
+static void test_cut_clear(void)
+{
+    const mission_vision_t *m = k230_get_mission();
+    k230_begin_mission(30);
+    /* The clearance token cannot share a target, geometry or a bay view. */
+    frame("M,30,0,1,0,0,0,16777216,0");
+    frame("M,30,0,0,1,0,0,16777216,0");
+    frame("M,30,0,0,0,1,0,16777216,0");
+    frame("M,30,0,0,0,0,1,16777216,0");
+    frame("M,30,0,0,0,0,0,16777216,1");
+    frame("M,30,0,0,0,0,0,16777232,0"); /* WAIT */
+    frame("M,30,0,0,0,0,0,16793600,0"); /* HAZARD */
+    frame("M,30,0,0,0,0,0,16809984,0"); /* ZONE view */
+    frame("M,30,0,1,5,120,7000,20971521,0");
+    assert(!m->ok_cnt);
+    frame("M,30,0,0,0,0,0,16777216,0");
+    assert(m->ok_cnt == 1 && m->flags == MV_CUT_CLEAR && !m->track);
 }
 
 int main(void)
@@ -255,6 +320,8 @@ int main(void)
     test_bay_frames();
     test_bay_view_identity();
     test_shopb_views();
+    test_ground_pickup();
+    test_cut_clear();
     puts("PASS K230 UART: legacy ACK, session, sequence, bounds, invalid flags and resync");
     return 0;
 }

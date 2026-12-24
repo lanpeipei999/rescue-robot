@@ -152,11 +152,16 @@ static void accept_mission(const int32_t *fields)
         if (delta == 0 || delta >= 5000) return;
     }
     if (track != 0 && track != 1) return;
-    if (flags & MV_DEEP) {
+    if (flags & MV_CUT_CLEAR) {
+        if (flags != MV_CUT_CLEAR || track || view != MV_VIEW_TRACK || dx || dy || pixels || zone_dx) return;
+    } else if (flags & MV_PICK) {
+        if ((flags & ~MV_PICK_NEAR) != (MV_TARGET | MV_PICK) || !track || view != MV_VIEW_TRACK ||
+            dx < -300 || dx > 300 || dy < 45 || dy > 650 || pixels < 220) return;
+    } else if (flags & MV_DEEP) {
         if (flags != (MV_TARGET | MV_SEATED | MV_DEEP) || view != MV_VIEW_TRACK ||
             dx < -48 || dx > 48 || dy < -95 || dy > 90 || pixels < 11500) return;
         if (pixels > 24000 && dy < 5) {
-            if (dy < -84 || pixels < 27000 || pixels > 46000 || dx < -42 || dx > 42) return;
+            if (dy < -84 || pixels < 25000 || pixels > 46000 || dx < -42 || dx > 42) return;
         } else if (pixels > 24000 && (pixels < 35000 || pixels > 53000 ||
                                dx < -32 || dx > 32 || dy < 5 || dy > 85)) return;
     } else
@@ -189,6 +194,9 @@ static void accept_mission(const int32_t *fields)
     if (flags == MV_HAZARD && dx) {
         if (track || view != MV_VIEW_TRACK || (dx != -1 && dx != 1) ||
             dy < 200 || dy > 310 || pixels) return;
+    } else if (flags == (MV_WAIT | MV_MULTI)) {
+        /* Optional side hint for release and reacquisition, never a target. */
+        if (!track || view != MV_VIEW_TRACK || dx < -1 || dx > 1 || dy || pixels) return;
     } else if (flags & (MV_WING | MV_OBSTRUCTED)) {
         if (!track || view != MV_VIEW_TRACK) return;
         if (flags == MV_WING) {
@@ -204,7 +212,7 @@ static void accept_mission(const int32_t *fields)
         if ((flags & (MV_SEATED | MV_INSIDE)) || dx != 0 || dy != 0 || pixels != 0) return;
     } else {
         if (track != 1 || (flags & MV_WAIT)) return;
-        if (dx < -320 || dx >= 320 || dy < -240 || dy >= 240) return;
+        if (dx < -320 || dx >= 320 || (!(flags & MV_PICK) && (dy < -240 || dy >= 240))) return;
         if (pixels < 1 || pixels > 640 * 480) return;
     }
 

@@ -94,13 +94,7 @@ def run(key,tilt=12,off=60,fr=.4,yaw0=0,count=20,near=36,spacing=43,overlay=True
   if record and j in (0,50,65,75,135): Image.fromarray(rgb).save(out/f'{key}_{j}.png')
   total=round((q[7]+q[8]-wheel)*16.25);delta=total-odom;odom=total;a=math.atan2(R[1,0],R[0,0]);yaw+=math.remainder(a-last,2*math.pi);last=a
   test.send(cmd=servo.command() if servo else "-",obs=obs,ms=20,delta=delta,yaw=round(degrees(yaw)*10))
-  if test.gaze:
-   lock.edge=test.gaze=="EDGE"
-   lock.mixed=32 if test.gaze=="MID" else test.gaze=="MIX"
-  if test.gaze:lock.wing=-1 if test.gaze=='LEFT' else 1 if test.gaze=='RIGHT' else 0
-  if test.gaze in ('TRACK','MIX','MID'):lock.deep=lock.guide_view=lock.looking_up=False
-  elif test.gaze:
-   lock.set_gaze(test.gaze=='LOOK');lock.deep=test.gaze=='DEEP'
+  if test.gaze:lock.select_view(test.gaze)
   loc=[(d.xpos[M.body('b'+str(i)).id]-d.xpos[1])@d.xmat[1].reshape(3,3)*1000 for i in range(n)]
   inside=[i for i,v in enumerate(loc) if abs(v[0])<58 and 0<v[1]<109+36*math.sqrt(max(0,1-(v[0]/58)**2))]
   for i,pt in enumerate(pts):
@@ -127,8 +121,7 @@ def run(key,tilt=12,off=60,fr=.4,yaw0=0,count=20,near=36,spacing=43,overlay=True
    if k:
     total=round((q[7]+q[8]-wheel)*16.25)
     test.send(cmd=servo.command() if servo else "-",ms=20,delta=total-odom)
-    if test.gaze in ("MIX","MID"):lock.mixed=32 if test.gaze=="MID" else True
-    if test.gaze in ('LEFT','RIGHT'):lock.wing=-1 if test.gaze=='LEFT' else 1
+    if test.gaze:lock.select_view(test.gaze)
     odom=total
    goal=radians(max(0,min(106,(1800-test.actual_claw)*106/560)))
    for tick in range(20):

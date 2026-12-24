@@ -30,6 +30,9 @@ enum {
     MV_ZONE_CLEAR = 4096,
     MV_DROP_OK = 8192,
     MV_HAZARD = 16384,
+    MV_CUT_CLEAR = 16777216, /* CUT view only, raised guard */
+    MV_PICK_NEAR = 8388608, /* 32 degree PICK confirmation */
+    MV_PICK = 4194304, /* dx,dy: signed lateral and forward edge in mm */
     MV_SCATTER = 2097152, /* dense cut, dy in 2 mm units */
     MV_WING = 524288, MV_OBSTRUCTED = 1048576,
     MV_DEEP = 262144,
