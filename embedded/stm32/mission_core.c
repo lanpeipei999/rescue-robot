@@ -285,7 +285,7 @@ static void check_wheel_recovery(const chassis_telemetry_t *ch)
         return;
     }
     for (i = 0; i < 4; i++) {
-        if (magnitude(ch->meas_drpm[i]) < 40) {
+        if (DRIVE_ACTIVE(i) && magnitude(ch->meas_drpm[i]) < 40) {
             trip.healthy_ticks = 0;
             return;
         }

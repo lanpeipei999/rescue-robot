@@ -1,7 +1,7 @@
 /*
- * 4-Wheel Differential Drive Chassis Controller (RescueBot R01)
+ * ShopB 2-Wheel Differential Drive Chassis Controller (RescueBot R01)
  *   - 16 kHz TIM8 PWM (PC6..PC9) + calibrated forward polarity (IN1=0, IN2=1)
- *   - 4x Hardware Quadrature Encoders (TIM1, TIM4, TIM2, TIM3) with calibrated signs
+ *   - M1/TIM1 left and M4/TIM3 right, verify signs on the new chassis
  *   - 50 Hz (20 ms) PI + Feedforward per wheel (Kp=0.60, Ki=0.15, Kff=0.70)
  *   - Linear odometry (mm), MPU6050 straight heading-hold, closed-loop angle turn
  *   - Automatic 1.0 s stall / encoder-loss safety cutoff
@@ -10,6 +10,10 @@
 #define CHASSIS_CTRL_H
 
 #include <stdint.h>
+
+/* Physical D24A slots. Keep all four telemetry fields for the serial monitor. */
+enum { DRIVE_LEFT = 0, DRIVE_RIGHT = 3, DRIVE_COUNT = 2 };
+#define DRIVE_ACTIVE(i) ((i) == DRIVE_LEFT || (i) == DRIVE_RIGHT)
 
 typedef struct {
     int32_t meas_drpm[4];   /* measured wheel speeds in 0.1 RPM */

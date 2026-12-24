@@ -139,7 +139,7 @@ int main(void)
         else if (!strcmp(command, "WRAP")) tick = UINT32_MAX - 1500U;
         else {
             keys = command;
-            if (command[0] == '!') chassis.fault_wheel = 1;
+            if (command[0] == '!') chassis.fault_wheel = DRIVE_LEFT;
             cli_poll_commands();
         }
         assert(ms >= 20 && ms % 20 == 0);

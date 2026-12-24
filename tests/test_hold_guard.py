@@ -10,7 +10,7 @@ from test_k230_uart import FIRMWARE
 
 
 class GuardTest(unittest.TestCase):
-    def run_guard(self, *flags):
+    def run_guard(self, *flags, source="tests/guard.c"):
         compiler = os.environ.get("CC") or shutil.which("gcc") or (
             r"C:\Program Files (x86)\Dev-Cpp\MinGW64\bin\gcc.exe"
         )
@@ -18,7 +18,7 @@ class GuardTest(unittest.TestCase):
             exe = Path(tmp) / "guard.exe"
             subprocess.run(
                 [compiler, "-std=c99", "-Wall", "-Wextra", "-Werror", *flags,
-                 "tests/guard.c", "-o", str(exe)],
+                 source, "-o", str(exe)],
                 cwd=FIRMWARE, check=True, timeout=30,
             )
             subprocess.run([str(exe)], check=True, timeout=10)
@@ -28,3 +28,6 @@ class GuardTest(unittest.TestCase):
 
     def test_experimental_tilt_on_host_only(self):
         self.run_guard("-DENABLE_TILT_GUARD=1")
+
+    def test_two_wheel_controller(self):
+        self.run_guard(source="tests/drive.c")

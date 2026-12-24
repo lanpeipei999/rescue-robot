@@ -3119,7 +3119,7 @@ class TripTest(unittest.TestCase):
             self.assertEqual(self.send(EMPTY, cmd="!"), "HOLD")
             for _ in range(65):
                 self.assertEqual(self.send(EMPTY), "HOLD")
-                self.assertEqual(self.fault, 1)
+                self.assertEqual(self.fault, 0)  # M1, zero-based
                 self.stop_check()
             self.send(cmd="0")
             self.assertEqual(self.fault, -1)

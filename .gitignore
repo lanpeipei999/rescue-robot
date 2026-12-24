@@ -17,3 +17,4 @@ Listings/
 vision/training/field.yaml
 vision/training/runs/local/
 simulation/controller/firmware/
+/embedded/stm32/build.txt

@@ -104,15 +104,15 @@ static void imu_guard(void){
 }
 static void wheel_guard(void){
  int i;
- setup(MS_SEARCH_GREEN);ch.fault_wheel=2;tick(1);
+ setup(MS_SEARCH_GREEN);ch.fault_wheel=DRIVE_RIGHT;tick(1);
  assert(g_app.mstep==MS_UNSTICK && trip.wheel_faults==1);
- for(i=0;i<4;i++)ch.meas_drpm[i]=380;
+ for(i=0;i<4;i++)ch.meas_drpm[i]=DRIVE_ACTIVE(i)?380:0;
  ch.running=1;ticks(51);assert(trip.wheel_faults==1);
  start_search();frame.flags=frame.track=0;
- ch.meas_drpm[2]=0;ticks(60);assert(trip.wheel_faults==1);
- ch.meas_drpm[2]=380;ticks(49);assert(trip.wheel_faults==1);
+ ch.meas_drpm[DRIVE_RIGHT]=0;ticks(60);assert(trip.wheel_faults==1);
+ ch.meas_drpm[DRIVE_RIGHT]=380;ticks(49);assert(trip.wheel_faults==1);
  tick(1);assert(!trip.wheel_faults);
- ch.fault_wheel=2;tick(1);assert(g_app.mstep==MS_UNSTICK);
+ ch.fault_wheel=DRIVE_RIGHT;tick(1);assert(g_app.mstep==MS_UNSTICK);
  memset(&ch,0,sizeof ch);
 }
 static void stage_lifetime(void){
@@ -238,7 +238,7 @@ int main(void){
  setup(MS_SEPARATE);tick(0);assert(g_app.mstep==MS_HOLD && step_ctx.hold_recheck);ticks(27);assert(g_app.mstep==MS_RETRY_BACKOFF);
  setup(MS_PROBE);now+=2600;tick(1);frame.flags=MV_WAIT;ticks(50);assert(!speed && g_app.mstep==MS_HOLD && step_ctx.hold_recheck);
  ticks(55);assert(g_app.mstep==MS_RETRY_BACKOFF);
- setup(MS_SEPARATE);tick(0);ch.fault_wheel=1;tick(1);ch.fault_wheel=-1;
+ setup(MS_SEPARATE);tick(0);ch.fault_wheel=DRIVE_LEFT;tick(1);ch.fault_wheel=-1;
  ticks(120);assert(g_app.mstep==MS_HOLD && !step_ctx.hold_recheck && !speed);
  mission_handle_keys(1,0);assert(g_app.mode==MODE_IDLE);
  setup(MS_SEPARATE);tick(0);now+=2500;tick(0);

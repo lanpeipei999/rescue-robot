@@ -251,7 +251,7 @@ void probe(const mission_vision_t *v, int new_frame, uint32_t age)
         chassis_stop();
         if (!new_frame) return;
         for (i = 0; i < 4; i++) {
-            if (magnitude(ch->meas_drpm[i]) > 30) {
+            if (DRIVE_ACTIVE(i) && magnitude(ch->meas_drpm[i]) > 30) {
                 step_ctx.evidence = 0;
                 return;
             }

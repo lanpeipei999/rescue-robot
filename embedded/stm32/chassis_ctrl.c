@@ -1,5 +1,5 @@
 /*
- * 4-Wheel Differential Drive Chassis Controller implementation
+ * 2-Wheel Differential Drive Chassis Controller implementation
  */
 #include "chassis_ctrl.h"
 #include "hal_lowlevel.h"
@@ -21,7 +21,7 @@ typedef struct {
 typedef struct {
     wheel_ctrl_t        w[4];
     chassis_telemetry_t tel;
-    int32_t             odom_sum_counts; /* sum of 4 wheels -> /4 for average */
+    int32_t             odom_sum_counts; /* signed sum of both driven wheels */
     uint32_t            turn_settle_cnt;
 } chassis_ctx_t;
 
@@ -43,12 +43,7 @@ static void config_encoder_timer(TIM_TypeDef *tim)
 
 static uint16_t read_enc_cnt(int idx)
 {
-    switch (idx) {
-        case 0: return (uint16_t)TIM1->CNT;
-        case 1: return (uint16_t)TIM4->CNT;
-        case 2: return (uint16_t)TIM2->CNT;
-        default: return (uint16_t)TIM3->CNT;
-    }
+    return (uint16_t)((idx == DRIVE_LEFT) ? TIM1->CNT : TIM3->CNT);
 }
 
 static void motor_apply_pwm(int idx, int32_t pwm)
@@ -77,7 +72,7 @@ static void motor_apply_pwm(int idx, int32_t pwm)
         ccr = &TIM8->CCR4;
     }
 
-    if (pwm == 0) {
+    if (!DRIVE_ACTIVE(idx) || pwm == 0) {
         *ccr = 0U;
         gpio_write(p1, pin1, 0);
         gpio_write(p2, pin2, 0);
@@ -128,7 +123,7 @@ void chassis_init(void)
     gpio_config_output(M4_IN1_PORT, M4_IN1_PIN, 0);
     gpio_config_output(M4_IN2_PORT, M4_IN2_PIN, 0);
 
-    /* TIM8 CH1..4 on PC6..PC9 -> 16 kHz PWM */
+    /* TIM8 CH1/4 on PC6/PC9 -> 16 kHz PWM */
     TIM8->CR1 = TIM_CR1_ARPE;
     TIM8->CCER = 0U;
     TIM8->CCMR1 = TIM_CCMR1_OC1M_2 | TIM_CCMR1_OC1M_1 | TIM_CCMR1_OC1PE |
@@ -145,33 +140,25 @@ void chassis_init(void)
     TIM8->EGR = TIM_EGR_UG;
     TIM8->SR = 0U;
     gpio_config_af(MOTOR_PWM_PORT, M1_PWM_PIN, MOTOR_PWM_AF, 0U);
-    gpio_config_af(MOTOR_PWM_PORT, M2_PWM_PIN, MOTOR_PWM_AF, 0U);
-    gpio_config_af(MOTOR_PWM_PORT, M3_PWM_PIN, MOTOR_PWM_AF, 0U);
+    gpio_config_output(MOTOR_PWM_PORT, M2_PWM_PIN, 0);
+    gpio_config_output(MOTOR_PWM_PORT, M3_PWM_PIN, 0);
     gpio_config_af(MOTOR_PWM_PORT, M4_PWM_PIN, MOTOR_PWM_AF, 0U);
-    TIM8->CCER = TIM_CCER_CC1E | TIM_CCER_CC2E | TIM_CCER_CC3E | TIM_CCER_CC4E;
+    TIM8->CCER = TIM_CCER_CC1E | TIM_CCER_CC4E;
     TIM8->CR1 |= TIM_CR1_CEN;
 
-    /* 4x hardware quadrature encoders */
+    /* 2x hardware quadrature encoders */
     gpio_config_af(M1_ENC_PORT,   M1_ENC_A_PIN, M1_ENC_AF, 1U);
     gpio_config_af(M1_ENC_PORT,   M1_ENC_B_PIN, M1_ENC_AF, 1U);
-    gpio_config_af(M2_ENC_PORT,   M2_ENC_A_PIN, M2_ENC_AF, 1U);
-    gpio_config_af(M2_ENC_PORT,   M2_ENC_B_PIN, M2_ENC_AF, 1U);
-    gpio_config_af(M3_ENC_A_PORT, M3_ENC_A_PIN, M3_ENC_AF, 1U);
-    gpio_config_af(M3_ENC_B_PORT, M3_ENC_B_PIN, M3_ENC_AF, 1U);
     gpio_config_af(M4_ENC_PORT,   M4_ENC_A_PIN, M4_ENC_AF, 1U);
     gpio_config_af(M4_ENC_PORT,   M4_ENC_B_PIN, M4_ENC_AF, 1U);
     config_encoder_timer(TIM1);
-    config_encoder_timer(TIM4);
-    config_encoder_timer(TIM2);
     config_encoder_timer(TIM3);
 
     g_ch.w[0].dir_sign = M1_DIR_SIGN; g_ch.w[0].enc_sign = M1_ENC_SIGN;
-    g_ch.w[1].dir_sign = M2_DIR_SIGN; g_ch.w[1].enc_sign = M2_ENC_SIGN;
-    g_ch.w[2].dir_sign = M3_DIR_SIGN; g_ch.w[2].enc_sign = M3_ENC_SIGN;
     g_ch.w[3].dir_sign = M4_DIR_SIGN; g_ch.w[3].enc_sign = M4_ENC_SIGN;
 
     for (i = 0; i < 4; i++) {
-        g_ch.w[i].last_cnt = read_enc_cnt(i);
+        if (DRIVE_ACTIVE(i)) g_ch.w[i].last_cnt = read_enc_cnt(i);
     }
     g_ch.tel.fault_wheel = -1;
 }
@@ -222,8 +209,7 @@ static int32_t clamp_i32(int32_t v, int32_t lo, int32_t hi)
 
 /*
  * Differential drive mixer (actual D24A wiring):
- *   Left wheels  (M1=Motor_A Left-Front,  M2=Motor_B Left-Rear)  = linear_rpm - turn_rpm
- *   Right wheels (M4=Motor_D Right-Front, M3=Motor_C Right-Rear) = linear_rpm + turn_rpm
+ *   M1 left = linear - turn, M4 right = linear + turn.
  * Positive turn_rpm -> Right > Left -> Turn LEFT (CCW, positive MPU6050 Yaw).
  */
 void chassis_set_vw(int32_t linear_rpm, int32_t turn_rpm)
@@ -241,10 +227,8 @@ void chassis_set_vw(int32_t linear_rpm, int32_t turn_rpm)
         return;
     }
 
-    g_ch.w[0].target_drpm = left_rpm * 10;   /* M1 / Motor_A: Left-Front  */
-    g_ch.w[1].target_drpm = left_rpm * 10;   /* M2 / Motor_B: Left-Rear   */
-    g_ch.w[2].target_drpm = right_rpm * 10;  /* M3 / Motor_C: Right-Rear  */
-    g_ch.w[3].target_drpm = right_rpm * 10;  /* M4 / Motor_D: Right-Front */
+    g_ch.w[DRIVE_LEFT].target_drpm = left_rpm * 10;
+    g_ch.w[DRIVE_RIGHT].target_drpm = right_rpm * 10;
     g_ch.tel.running = 1;
 }
 
@@ -297,16 +281,20 @@ void chassis_update_20ms(void)
     int i;
     int32_t avg_cnt;
 
-    /* 1. Read all 4 quadrature encoders and update odometry */
+    /* 1. Read both quadrature encoders and update odometry */
     for (i = 0; i < 4; i++) {
-        uint16_t now = read_enc_cnt(i);
-        int16_t raw_d = (int16_t)(now - g_ch.w[i].last_cnt);
-        int32_t signed_d = (int32_t)raw_d * g_ch.w[i].enc_sign;
+        uint16_t now;
+        int16_t raw_d;
+        int32_t signed_d;
+        if (!DRIVE_ACTIVE(i)) continue;
+        now = read_enc_cnt(i);
+        raw_d = (int16_t)(now - g_ch.w[i].last_cnt);
+        signed_d = (int32_t)raw_d * g_ch.w[i].enc_sign;
         g_ch.w[i].last_cnt = now;
         g_ch.odom_sum_counts += signed_d;
         g_ch.tel.meas_drpm[i] = (signed_d * 30000) / WHEEL_COUNTS_PER_REV;
     }
-    avg_cnt = g_ch.odom_sum_counts / 4;
+    avg_cnt = g_ch.odom_sum_counts / DRIVE_COUNT;
     g_ch.tel.odom_counts = avg_cnt;
     /* 65 mm wheel -> 204.2 mm per 1562 counts */
     g_ch.tel.odom_mm = (avg_cnt * 1021) / 7810;
@@ -320,8 +308,8 @@ void chassis_update_20ms(void)
     for (i = 0; i < 4; i++) {
         wheel_ctrl_t *w = &g_ch.w[i];
         int32_t err, ff, p_term, i_term, unsat, pwm, abs_pwm, abs_meas;
-        int32_t partner_meas, partner_pwm;
-        int sat_hi, sat_lo, partner, encoder_mismatch = 0;
+        int sat_hi, sat_lo;
+        if (!DRIVE_ACTIVE(i)) continue;
 
         if (w->target_drpm == 0 && w->ref_drpm == 0) {
             w->i_accum = 0;
@@ -354,30 +342,11 @@ void chassis_update_20ms(void)
 
         pwm = clamp_i32(ff + p_term + (w->i_accum / 100), -VEL_PWM_LIMIT, VEL_PWM_LIMIT);
 
-        /* Same-side cross check. A dropping encoder reads low, so the PI loop
-         * winds up and that wheel spins visibly faster than its partner.
-         * When one wheel reads far below its side partner at the same target
-         * yet needs much more PWM, distrust its encoder: follow the partner's
-         * drive and drop the integral so it cannot run away. */
-        partner = (i == 0) ? 1 : (i == 1) ? 0 : (i == 2) ? 3 : 2;
-        partner_meas = g_ch.tel.meas_drpm[partner];
-        partner_pwm = g_ch.tel.last_pwm[partner];
-        if (g_ch.w[partner].target_drpm == w->target_drpm) {
-            int32_t am = (g_ch.tel.meas_drpm[i] >= 0) ? g_ch.tel.meas_drpm[i] : -g_ch.tel.meas_drpm[i];
-            int32_t pm = (partner_meas >= 0) ? partner_meas : -partner_meas;
-            int32_t ap = (pwm >= 0) ? pwm : -pwm;
-            int32_t pp = (partner_pwm >= 0) ? partner_pwm : -partner_pwm;
-            if (pm >= 100 && 2 * am < pm && ap > pp + 120) {
-                encoder_mismatch = 1;
-                pwm = partner_pwm;
-                w->i_accum = 0;
-            }
-        }
         g_ch.tel.last_pwm[i] = pwm;
 
         abs_pwm  = (pwm >= 0) ? pwm : -pwm;
         abs_meas = (g_ch.tel.meas_drpm[i] >= 0) ? g_ch.tel.meas_drpm[i] : -g_ch.tel.meas_drpm[i];
-        if (encoder_mismatch || (abs_pwm > 380 && abs_meas < 40)) {
+        if (abs_pwm > 380 && abs_meas < 40) {
             w->stall_ticks++;
             if (w->stall_ticks >= STALL_TICKS_MAX) {
                 g_ch.tel.fault_wheel = i;

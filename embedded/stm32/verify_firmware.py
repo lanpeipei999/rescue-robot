@@ -324,21 +324,21 @@ def check_steering(config):
     wheel_limit = config("VEL_CRUISE_MAX_RPM")
     num, den = config("VISION_TURN_NUM"), config("VISION_TURN_DEN")
     chassis_src = (ROOT / "chassis_ctrl.c").read_text(encoding="utf-8", errors="replace")
-    for idx, side in ((0, "left_rpm"), (1, "left_rpm"), (2, "right_rpm"), (3, "right_rpm")):
+    for idx, side in (("DRIVE_LEFT", "left_rpm"), ("DRIVE_RIGHT", "right_rpm")):
         require(re.search(rf"g_ch\.w\[{idx}\]\.target_drpm\s*=\s*{side}\s*\*\s*10;", chassis_src),
-                f"chassis_ctrl.c: w[{idx}] must map to {side} (A=LF, B=LR, C=RR, D=RF)")
+                f"chassis_ctrl.c: w[{idx}] must map to {side} (M1 left, M4 right)")
     for dx, linear, expected in (
-        (23, 60, (60, 60, 60, 60)), (-23, 60, (60, 60, 60, 60)),
-        (24, 60, (66, 66, 54, 54)), (-24, 60, (54, 54, 66, 66)),
-        (320, 0, (65, 65, -65, -65)), (-320, 0, (-65, -65, 65, 65)),
-        (320, 60, (110, 110, -5, -5)),
+        (23, 60, (60, 0, 0, 60)), (-23, 60, (60, 0, 0, 60)),
+        (24, 60, (66, 0, 0, 54)), (-24, 60, (54, 0, 0, 66)),
+        (320, 0, (65, 0, 0, -65)), (-320, 0, (-65, 0, 0, 65)),
+        (320, 60, (110, 0, 0, -5)),
     ):
         turn = 0 if -deadband < dx < deadband else c_div(-dx * num, den)
         turn = max(-turn_limit, min(turn_limit, turn))
         left = max(-wheel_limit, min(wheel_limit, linear - turn))
         right = max(-wheel_limit, min(wheel_limit, linear + turn))
-        require((left, left, right, right) == expected, f"Steering: wheel targets at dx={dx}, linear={linear}")
-    print("PASS steering: dx polarity, deadband, A/B=left C/D=right mixer and saturation")
+        require((left, 0, 0, right) == expected, f"Steering: wheel targets at dx={dx}, linear={linear}")
+    print("PASS steering: dx polarity, deadband, M1=left M4=right mixer and saturation")
 
 
 def artifact_stamp(path):
